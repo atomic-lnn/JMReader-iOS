@@ -1,0 +1,327 @@
+import Foundation
+
+/// 原生 iOS ICU 简繁互转工具（零依赖），用于线上双轨搜索与本地模糊筛选
+enum ChineseTextHelper {
+    private static let hansToHant = StringTransform(rawValue: "Hans-Hant")
+    private static let hantToHans = StringTransform(rawValue: "Hant-Hans")
+
+    static func toTraditional(_ text: String) -> String {
+        text.applyingTransform(hansToHant, reverse: false) ?? text
+    }
+
+    static func toSimplified(_ text: String) -> String {
+        text.applyingTransform(hantToHans, reverse: false) ?? text
+    }
+
+    /// 返回去重后的搜索变体列表：[原词, 繁体, 简体]（若无简繁差异则仅返回原词）
+    static func searchVariants(for keyword: String) -> [String] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        var result: [String] = [trimmed]
+        let trad = toTraditional(trimmed)
+        if !trad.isEmpty && !result.contains(trad) {
+            result.append(trad)
+        }
+        let simp = toSimplified(trimmed)
+        if !simp.isEmpty && !result.contains(simp) {
+            result.append(simp)
+        }
+        return result
+    }
+
+    /// 本地不区分大小写、不区分简繁体的包含匹配
+    static func matches(_ haystack: String, query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return true }
+        let normQ = toSimplified(q).lowercased()
+        let normH = toSimplified(haystack).lowercased()
+        return normH.contains(normQ)
+    }
+}
+
+enum RankingKind: String, CaseIterable, Identifiable, Codable {
+    case week = "week"
+    case month = "month"
+    case day = "day"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .week: return "本周热门"
+        case .month: return "本月热门"
+        case .day: return "今日热门"
+        }
+    }
+
+    var apiOrder: String {
+        switch self {
+        case .week: return "mv_w"
+        case .month: return "mv_m"
+        case .day: return "mv_t"
+        }
+    }
+}
+
+enum JMComicCategory: String, CaseIterable, Identifiable, Codable {
+    case all = "0"
+    case doujin = "doujin"
+    case single = "single"
+    case short = "short"
+    case hanman = "hanman"
+    case meiman = "meiman"
+    case threeD = "3D"
+    case cosplay = "doujin_cosplay"
+    case another = "another"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .doujin: return "同人"
+        case .single: return "单本"
+        case .short: return "短篇"
+        case .hanman: return "韩漫"
+        case .meiman: return "美漫"
+        case .threeD: return "3D"
+        case .cosplay: return "Cosplay"
+        case .another: return "其他"
+        }
+    }
+}
+
+enum SearchOrder: String, CaseIterable, Identifiable, Codable {
+    case latest = "mr"
+    case likes = "tf"
+    case favoriteFirst = "fav"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .latest: return "最新"
+        case .likes: return "点心最多"
+        case .favoriteFirst: return "收藏优先"
+        }
+    }
+}
+
+enum ReaderMode: String, CaseIterable, Identifiable, Codable {
+    case scroll = "scroll"
+    case single = "single"
+    case double = "double"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .scroll: return "连续滚动"
+        case .single: return "单页"
+        case .double: return "双页(右→左)"
+        }
+    }
+}
+
+enum ImageScaleMode: String, CaseIterable, Identifiable, Codable {
+    case fitWidth = "fitWidth"
+    case fitScreen = "fitScreen"
+    case fitHeight = "fitHeight"
+    case fillScreen = "fillScreen"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fitWidth: return "适应宽度"
+        case .fitScreen: return "完整适应"
+        case .fitHeight: return "适应高度"
+        case .fillScreen: return "铺满裁剪"
+        }
+    }
+}
+
+enum PageSpacingMode: String, CaseIterable, Identifiable, Codable {
+    case seamless = "seamless"
+    case compact = "compact"
+    case relaxed = "relaxed"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .seamless: return "无缝拼接"
+        case .compact: return "紧凑"
+        case .relaxed: return "宽松"
+        }
+    }
+
+    var points: CGFloat {
+        switch self {
+        case .seamless: return 0
+        case .compact: return 4
+        case .relaxed: return 12
+        }
+    }
+}
+
+enum ThemePreference: String, CaseIterable, Identifiable, Codable {
+    case system = "system"
+    case light = "light"
+    case dark = "dark"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+}
+
+struct AlbumSummary: Identifiable, Hashable, Codable {
+    let id: String
+    let title: String
+    var author: String = ""
+    var isFavorite: Bool = false
+}
+
+struct RankingResponse {
+    let items: [AlbumSummary]
+    let total: Int
+    let page: Int
+    let kind: RankingKind
+    let fallbackToWeek: Bool
+}
+
+struct SearchResponse {
+    let items: [AlbumSummary]
+    let total: Int
+    let page: Int
+    let keyword: String
+    let order: SearchOrder
+}
+
+struct ChapterItem: Identifiable, Hashable, Codable {
+    let id: String
+    let title: String
+    let index: Int
+}
+
+struct AlbumDetail: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let authors: [String]
+    let tags: [String]
+    let description: String
+    let pageCount: Int
+    let views: String
+    let likes: String
+    let chapters: [ChapterItem]
+}
+
+struct PhotoDetail: Hashable {
+    let id: String
+    let title: String
+    let imageNames: [String]
+    let scrambleId: Int
+    let imageDomain: String
+}
+
+struct ReadingProgress: Identifiable, Codable, Hashable {
+    let id: String
+    var title: String
+    var chapterIndex: Int       // 1-based
+    var chapterId: String
+    var chapterTitle: String
+    var chapterTotal: Int
+    var page: Int               // 1-based
+    var count: Int
+    var updated: Double
+    var isLocal: Bool = false
+}
+
+struct FavoriteItem: Identifiable, Codable, Hashable {
+    let id: String
+    var title: String
+    var authors: [String]
+    var added: Double
+}
+
+struct DownloadedChapter: Identifiable, Codable, Hashable {
+    let id: String
+    let title: String
+    let index: Int
+    let files: [String]         // 相对 downloads/<albumId>/ 的路径
+}
+
+struct DownloadedAlbum: Identifiable, Codable, Hashable {
+    let id: String
+    var title: String
+    var chapters: [DownloadedChapter]
+    var updatedAt: Double
+
+    var totalImages: Int {
+        chapters.reduce(0) { $0 + $1.files.count }
+    }
+}
+
+struct DownloadTaskState: Identifiable {
+    enum Status: String {
+        case running
+        case done
+        case failed
+        case cancelled
+    }
+
+    let id: String
+    let albumId: String
+    var title: String
+    var status: Status
+    var chapterIndex: Int
+    var chapterTotal: Int
+    var donePages: Int
+    var totalPages: Int
+    var failedPages: Int
+    var errorMessage: String
+}
+
+struct AppSettings: Codable, Equatable {
+    var theme: ThemePreference = .light
+    var readerMode: ReaderMode = .scroll
+    var imageScaleMode: ImageScaleMode = .fitWidth
+    var pageSpacing: PageSpacingMode = .seamless
+    var readerWidthPercent: Int = 100
+    var preloadPages: Int = 3
+    var recordHistory: Bool = true
+    var cacheLimitMB: Int = 1024
+    var apiDomains: String = ""
+    var imageDomains: String = ""
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        theme = try c.decodeIfPresent(ThemePreference.self, forKey: .theme) ?? .light
+        readerMode = try c.decodeIfPresent(ReaderMode.self, forKey: .readerMode) ?? .scroll
+        imageScaleMode = try c.decodeIfPresent(ImageScaleMode.self, forKey: .imageScaleMode) ?? .fitWidth
+        pageSpacing = try c.decodeIfPresent(PageSpacingMode.self, forKey: .pageSpacing) ?? .seamless
+        let rawWidth = try c.decodeIfPresent(Int.self, forKey: .readerWidthPercent) ?? 100
+        readerWidthPercent = min(100, max(60, rawWidth))
+        preloadPages = try c.decodeIfPresent(Int.self, forKey: .preloadPages) ?? 3
+        recordHistory = try c.decodeIfPresent(Bool.self, forKey: .recordHistory) ?? true
+        cacheLimitMB = try c.decodeIfPresent(Int.self, forKey: .cacheLimitMB) ?? 1024
+        apiDomains = try c.decodeIfPresent(String.self, forKey: .apiDomains) ?? ""
+        imageDomains = try c.decodeIfPresent(String.self, forKey: .imageDomains) ?? ""
+    }
+}
+
+struct PersistedState: Codable {
+    var settings: AppSettings = AppSettings()
+    var favorites: [String: FavoriteItem] = [:]
+    var history: [String: ReadingProgress] = [:]
+    var searches: [String] = []
+    var downloads: [String: DownloadedAlbum] = [:]
+}
