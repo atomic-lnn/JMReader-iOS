@@ -72,6 +72,7 @@ struct ZoomablePageView: UIViewRepresentable {
     let scaleMode: ImageScaleMode
     let widthPercent: Int
     let onSingleTap: () -> Void
+    var onZoomChanged: ((Bool) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onSingleTap: onSingleTap)
@@ -81,6 +82,7 @@ struct ZoomablePageView: UIViewRepresentable {
         let view = ZoomScrollContainer()
         view.delegate = context.coordinator
         view.onSingleTap = onSingleTap
+        view.onZoomChanged = onZoomChanged
         view.configure(image: image, scaleMode: scaleMode, widthPercent: widthPercent)
         return view
     }
@@ -92,6 +94,7 @@ struct ZoomablePageView: UIViewRepresentable {
     func updateUIView(_ uiView: ZoomScrollContainer, context: Context) {
         context.coordinator.onSingleTap = onSingleTap
         uiView.onSingleTap = onSingleTap
+        uiView.onZoomChanged = onZoomChanged
         uiView.configure(image: image, scaleMode: scaleMode, widthPercent: widthPercent)
     }
 
@@ -107,7 +110,9 @@ struct ZoomablePageView: UIViewRepresentable {
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
-            (scrollView as? ZoomScrollContainer)?.centerContent()
+            guard let container = scrollView as? ZoomScrollContainer else { return }
+            container.centerContent()
+            container.reportZoomState()
         }
     }
 }
@@ -115,11 +120,13 @@ struct ZoomablePageView: UIViewRepresentable {
 final class ZoomScrollContainer: UIScrollView {
     let imageView = UIImageView()
     var onSingleTap: (() -> Void)?
+    var onZoomChanged: ((Bool) -> Void)?
 
     private var currentImage: UIImage?
     private var currentScaleMode: ImageScaleMode = .fitWidth
     private var currentWidthPercent: Int = 100
     private var lastLayoutSize: CGSize = .zero
+    private var lastReportedZoomed = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -225,6 +232,15 @@ final class ZoomScrollContainer: UIScrollView {
                 ? max(0, (fittedSize.height - vh) / 2.0)
                 : 0
             setContentOffset(CGPoint(x: offsetX, y: offsetY), animated: false)
+        }
+        reportZoomState()
+    }
+
+    func reportZoomState() {
+        let zoomed = zoomScale > 1.03
+        if zoomed != lastReportedZoomed {
+            lastReportedZoomed = zoomed
+            onZoomChanged?(zoomed)
         }
     }
 

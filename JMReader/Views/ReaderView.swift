@@ -77,20 +77,21 @@ struct ReaderView: View {
     @State private var scrollBaseZoom: CGFloat = 1.0
     @State private var scrollPanX: CGFloat = 0
     @State private var scrollBasePanX: CGFloat = 0
+    @State private var doublePageZoomed: Bool = false
 
     private let keepRadius = 6
 
     var body: some View {
         ZStack {
-            (scheme == .dark ? Color.black : Color(red: 0.96, green: 0.96, blue: 0.97))
+            (barScheme == .dark ? Color.black : Color(red: 0.96, green: 0.96, blue: 0.97))
                 .ignoresSafeArea()
 
             if isLoadingChapter {
                 VStack(spacing: 12) {
-                    ProgressView().tint(AppTheme.text(scheme))
+                    ProgressView().tint(AppTheme.text(barScheme))
                     Text("正在加载章节…")
                         .font(.subheadline)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                        .foregroundColor(AppTheme.textDim(barScheme))
                 }
             } else if let chapterError {
                 VStack(spacing: 14) {
@@ -99,10 +100,10 @@ struct ReaderView: View {
                         .foregroundColor(.orange)
                     Text("章节加载失败")
                         .font(.headline)
-                        .foregroundColor(AppTheme.text(scheme))
+                        .foregroundColor(AppTheme.text(barScheme))
                     Text(chapterError)
                         .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                        .foregroundColor(AppTheme.textDim(barScheme))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 28)
                     Button {
@@ -110,17 +111,17 @@ struct ReaderView: View {
                     } label: {
                         Text("重试")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundColor(AppTheme.accentForeground(scheme))
+                            .foregroundColor(AppTheme.accentForeground(barScheme))
                             .padding(.horizontal, 24)
                             .padding(.vertical, 10)
-                            .background(Capsule().fill(AppTheme.accent(scheme)))
+                            .background(Capsule().fill(AppTheme.accent(barScheme)))
                     }
                     .buttonStyle(.plain)
                 }
             } else if totalPages == 0 {
                 Text("本章节暂无图片")
                     .font(.subheadline)
-                    .foregroundColor(AppTheme.textDim(scheme))
+                    .foregroundColor(AppTheme.textDim(barScheme))
             } else {
                 readerContent
                     .overlay {
@@ -351,7 +352,8 @@ struct ReaderView: View {
                         image: displayImage,
                         scaleMode: scaleMode == .fitWidth ? .fitScreen : scaleMode,
                         widthPercent: widthPercent,
-                        onSingleTap: toggleBars
+                        onSingleTap: toggleBars,
+                        onZoomChanged: { doublePageZoomed = $0 }
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
                     .id("spread-\(chapterIndex)-\(currentPage)")
@@ -368,10 +370,12 @@ struct ReaderView: View {
                         DragGesture(minimumDistance: 44)
                             .onEnded { val in
                                 let horizontal = abs(val.translation.width) > abs(val.translation.height) * 1.4
-                                guard horizontal else { return }
+                                guard !doublePageZoomed, horizontal else { return }
                                 if val.translation.width > 44 {
+                                    doublePageZoomed = false
                                     advanceDoublePage(step: wantsSpread ? 2 : 1)
                                 } else if val.translation.width < -44 {
+                                    doublePageZoomed = false
                                     let prevSingleOnly = loadedImages[currentPage - 1].map { img in
                                         let isTall = img.size.width > 0 && (img.size.height / img.size.width) > 2.4
                                         return ImageSizingHelper.isWideSpread(img) || isTall
