@@ -49,6 +49,12 @@ actor JMAPIClient {
         "Mozilla/5.0 (Linux; Android 9; V1938CT Build/PQ3A.190705.11211812; wv) " +
         "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/91.0.4472.114 Safari/537.36"
 
+    private struct CacheBox<Value> {
+        let value: Value
+        let expiresAt: Date
+        var isValid: Bool { Date() < expiresAt }
+    }
+
     private var settings: AppSettings
     private let session: URLSession
     private var dynamicAPIDomains: [String] = []
@@ -56,6 +62,10 @@ actor JMAPIClient {
     private var preferredImageDomain: String?
     private var scrambleCache: [String: Int] = [:]
     private var photoCache: [String: PhotoDetail] = [:]
+    private var albumCache: [String: CacheBox<AlbumDetail>] = [:]
+    private var promoteCache: CacheBox<[PromoteSection]>?
+    private var rankingCache: [String: CacheBox<RankingResponse>] = [:]
+    private var hotTagsCache: CacheBox<[String]>?
     private var inFlightCovers: [String: Task<Data, Error>] = [:]
     private var inFlightPages: [String: Task<Data, Error>] = [:]
     private let coverCacheDir: URL
@@ -73,6 +83,9 @@ actor JMAPIClient {
     func updateSettings(_ newSettings: AppSettings) {
         if newSettings.apiDomains != settings.apiDomains {
             self.preferredAPIDomain = nil
+            self.promoteCache = nil
+            self.rankingCache.removeAll()
+            self.hotTagsCache = nil
         }
         if newSettings.imageDomains != settings.imageDomains {
             self.preferredImageDomain = nil
@@ -422,8 +435,13 @@ actor JMAPIClient {
     func ranking(
         kind: RankingKind,
         category: JMComicCategory = .all,
-        page: Int = 1
+        page: Int = 1,
+        forceRefresh: Bool = false
     ) async throws -> RankingResponse {
+        let cacheKey = "\(kind.rawValue):\(category.rawValue):\(page)"
+        if !forceRefresh, let box = rankingCache[cacheKey], box.isValid {
+            return box.value
+        }
         let data = try await requestJSON(
             path: "/categories/filter",
             query: [
@@ -453,19 +471,136 @@ actor JMAPIClient {
             fallback = true
         }
 
-        return RankingResponse(
+        let resp = RankingResponse(
             items: items,
             total: total,
             page: page,
             kind: kind,
             fallbackToWeek: fallback
         )
+        if !resp.items.isEmpty {
+            if rankingCache.count >= 40 {
+                rankingCache = rankingCache.filter { $0.value.isValid }
+                if rankingCache.count >= 40 {
+                    rankingCache.removeAll()
+                }
+            }
+            rankingCache[cacheKey] = CacheBox(value: resp, expiresAt: Date().addingTimeInterval(600))
+        }
+        return resp
+    }
+
+    func categoryFilter(
+        category: JMComicCategory,
+        order: SearchOrder,
+        page: Int = 1,
+        localFavoriteIds: Set<String> = []
+    ) async throws -> RankingResponse {
+        let data = try await requestJSON(
+            path: "/categories/filter",
+            query: [
+                "page": String(max(1, page)),
+                "order": "",
+                "c": category.rawValue,
+                "o": order.serverOrder,
+            ]
+        )
+        var items = Self.parseSummaryList(data["content"], localFavoriteIds: localFavoriteIds)
+        if order == .favoriteFirst {
+            let favs = items.filter { $0.isFavorite }
+            let others = items.filter { !$0.isFavorite }
+            items = favs + others
+        }
+        let total = Self.asInt(data["total"], default: items.count)
+        return RankingResponse(
+            items: items,
+            total: total,
+            page: page,
+            kind: .week,
+            fallbackToWeek: false
+        )
+    }
+
+    func promoteSections(forceRefresh: Bool = false) async throws -> [PromoteSection] {
+        if !forceRefresh, let box = promoteCache, box.isValid {
+            return box.value
+        }
+        let data = try await requestJSON(path: "/promote", query: ["page": "0"])
+        guard let arr = data["content"] as? [[String: Any]] else { return [] }
+        var sections: [PromoteSection] = []
+        for row in arr {
+            let title = Self.asString(row["title"])
+            let type = Self.asString(row["type"])
+            if type == "library" || type == "novels" { continue }
+            let items = Self.parseSummaryList(row["content"])
+            guard !items.isEmpty else { continue }
+            let rawId = Self.asString(row["id"])
+            let slug = Self.asString(row["slug"])
+            let sectionId = (type == "category_id" && !slug.isEmpty) ? slug : (rawId.isEmpty ? title : rawId)
+            sections.append(PromoteSection(
+                id: sectionId,
+                title: title.isEmpty ? "推荐" : title,
+                type: type,
+                slug: slug,
+                items: items
+            ))
+        }
+        if !sections.isEmpty {
+            promoteCache = CacheBox(value: sections, expiresAt: Date().addingTimeInterval(600))
+        }
+        return sections
+    }
+
+    func promoteList(section: PromoteSection, page: Int = 1) async throws -> (items: [AlbumSummary], total: Int) {
+        if section.type == "category_id" && !section.slug.isEmpty {
+            let data = try await requestJSON(
+                path: "/categories/filter",
+                query: [
+                    "page": String(max(1, page)),
+                    "order": "",
+                    "c": section.slug,
+                    "o": "mr",
+                ]
+            )
+            let items = Self.parseSummaryList(data["content"])
+            let total = Self.asInt(data["total"], default: items.count)
+            return (items, total)
+        }
+        let data = try await requestJSON(
+            path: "/promote_list",
+            query: [
+                "id": section.id,
+                "page": String(max(1, page)),
+            ]
+        )
+        let items = Self.parseSummaryList(data["list"] ?? data["content"])
+        let total = Self.asInt(data["total"], default: items.count)
+        return (items, total)
+    }
+
+    func latest(page: Int = 1) async throws -> [AlbumSummary] {
+        let data = try await requestJSON(path: "/latest", query: ["page": String(max(1, page))])
+        return Self.parseSummaryList(data["content"] ?? data["list"])
+    }
+
+    func hotTags(forceRefresh: Bool = false) async -> [String] {
+        if !forceRefresh, let box = hotTagsCache, box.isValid {
+            return box.value
+        }
+        guard let data = try? await requestJSON(path: "/hot_tags") else { return [] }
+        let tags = Self.asStringArray(data["content"])
+        if !tags.isEmpty {
+            hotTagsCache = CacheBox(value: tags, expiresAt: Date().addingTimeInterval(3600))
+        }
+        return tags
     }
 
     func search(
         keyword: String,
         page: Int = 1,
         order: SearchOrder = .latest,
+        scope: SearchScope = .all,
+        timeRange: SearchTimeRange = .all,
         localFavoriteIds: Set<String> = []
     ) async throws -> SearchResponse {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -473,7 +608,7 @@ actor JMAPIClient {
             return SearchResponse(items: [], total: 0, page: 1, keyword: "", order: order)
         }
 
-        let serverOrder = (order == .favoriteFirst) ? SearchOrder.latest.rawValue : order.rawValue
+        let serverOrder = order.serverOrder
         let variants = ChineseTextHelper.searchVariants(for: trimmed)
 
         // 若无简繁差异（纯数字车号、英文、或简繁同形字），仅发单次请求
@@ -483,6 +618,8 @@ actor JMAPIClient {
                 page: page,
                 order: order,
                 serverOrder: serverOrder,
+                scope: scope,
+                timeRange: timeRange,
                 localFavoriteIds: localFavoriteIds
             )
         }
@@ -498,6 +635,8 @@ actor JMAPIClient {
                         page: page,
                         order: order,
                         serverOrder: serverOrder,
+                        scope: scope,
+                        timeRange: timeRange,
                         localFavoriteIds: localFavoriteIds
                     )
                     return (idx, resp)
@@ -519,6 +658,8 @@ actor JMAPIClient {
                 page: page,
                 order: order,
                 serverOrder: serverOrder,
+                scope: scope,
+                timeRange: timeRange,
                 localFavoriteIds: localFavoriteIds
             )
         }
@@ -558,16 +699,18 @@ actor JMAPIClient {
         page: Int,
         order: SearchOrder,
         serverOrder: String,
+        scope: SearchScope,
+        timeRange: SearchTimeRange,
         localFavoriteIds: Set<String>
     ) async throws -> SearchResponse {
         let data = try await requestJSON(
             path: "/search",
             query: [
-                "main_tag": "0",
+                "main_tag": scope.rawValue,
                 "search_query": keyword,
                 "page": String(max(1, page)),
                 "o": serverOrder,
-                "t": "a",
+                "t": timeRange.rawValue,
             ]
         )
 
@@ -594,13 +737,18 @@ actor JMAPIClient {
         return SearchResponse(items: items, total: total, page: page, keyword: keyword, order: order)
     }
 
-    func album(id: String, allowRedirect: Bool = true) async throws -> AlbumDetail {
+    func album(id: String, allowRedirect: Bool = true, forceRefresh: Bool = false) async throws -> AlbumDetail {
         let aid = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !forceRefresh, let box = albumCache[aid], box.isValid {
+            return box.value
+        }
         let data = try await requestJSON(path: "/album", query: ["id": aid])
         let albumId = Self.asString(data["id"], default: aid)
         let seriesId = Self.asString(data["series_id"])
         if allowRedirect && !seriesId.isEmpty && seriesId != "0" && seriesId != albumId {
-            return try await album(id: seriesId, allowRedirect: false)
+            let redirected = try await album(id: seriesId, allowRedirect: false, forceRefresh: forceRefresh)
+            albumCache[aid] = CacheBox(value: redirected, expiresAt: Date().addingTimeInterval(1800))
+            return redirected
         }
 
         let title = Self.asString(data["name"])
@@ -634,7 +782,7 @@ actor JMAPIClient {
             chapters = [ChapterItem(id: albumId, title: title, index: 1)]
         }
 
-        return AlbumDetail(
+        let detail = AlbumDetail(
             id: albumId,
             title: title,
             authors: authors,
@@ -645,6 +793,16 @@ actor JMAPIClient {
             likes: likes,
             chapters: chapters
         )
+        if albumCache.count >= 60 {
+            albumCache = albumCache.filter { $0.value.isValid }
+            if albumCache.count >= 60 {
+                albumCache.removeAll()
+            }
+        }
+        let box = CacheBox(value: detail, expiresAt: Date().addingTimeInterval(1800))
+        albumCache[aid] = box
+        albumCache[albumId] = box
+        return detail
     }
 
     func chapter(photoId: String) async throws -> PhotoDetail {

@@ -150,7 +150,7 @@ struct MainTabView: View {
     @Binding var clipboardCode: String?
 
     @State private var selectedTab: AppTab = .home
-    @State private var pendingSearchKeyword = ""
+    @State private var pendingSearchRequest: SearchRequest? = nil
     @State private var hideFloatingDock = false
     @State private var quickJumpAlbum: IdentifiableAlbumID?
 
@@ -166,7 +166,7 @@ struct MainTabView: View {
                     SettingsView()
                 case .search:
                     SearchView(
-                        externalKeyword: $pendingSearchKeyword,
+                        externalRequest: $pendingSearchRequest,
                         onTagSearch: jumpToSearch,
                         hideDock: $hideFloatingDock
                     )
@@ -269,9 +269,9 @@ struct MainTabView: View {
         .tint(AppTheme.accent(scheme))
         .sheet(item: $quickJumpAlbum) { item in
             NavigationStack {
-                AlbumDetailView(albumId: item.id, onTagSearch: { kw in
+                AlbumDetailView(albumId: item.id, onTagSearch: { req in
                     quickJumpAlbum = nil
-                    jumpToSearch(kw)
+                    jumpToSearch(req)
                 })
                 .environmentObject(store)
             }
@@ -304,8 +304,8 @@ struct MainTabView: View {
         .buttonStyle(.plain)
     }
 
-    private func jumpToSearch(_ keyword: String) {
-        pendingSearchKeyword = keyword
+    private func jumpToSearch(_ req: SearchRequest) {
+        pendingSearchRequest = req
         hideFloatingDock = false
         selectedTab = .search
     }

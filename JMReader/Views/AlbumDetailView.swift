@@ -6,7 +6,7 @@ struct AlbumDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     let albumId: String
-    let onTagSearch: (String) -> Void
+    let onTagSearch: (SearchRequest) -> Void
 
     @State private var detail: AlbumDetail?
     @State private var isLoading = true
@@ -36,7 +36,7 @@ struct AlbumDetailView: View {
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 28)
                     Button {
-                        Task { await load() }
+                        Task { await load(forceRefresh: true) }
                     } label: {
                         Text("重试")
                             .font(.subheadline.weight(.semibold))
@@ -231,23 +231,27 @@ struct AlbumDetailView: View {
                                 HStack(spacing: 8) {
                                     ForEach(detail.authors, id: \.self) { author in
                                         Button("@\(author)") {
-                                            onTagSearch(author)
+                                            onTagSearch(SearchRequest(keyword: author, scope: .author))
                                         }
                                         .font(.caption.weight(.semibold))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
                                         .background(Capsule().fill(AppTheme.accent(scheme)))
                                         .foregroundColor(AppTheme.accentForeground(scheme))
+                                        .contentShape(Capsule())
+                                        .buttonStyle(.plain)
                                     }
                                     ForEach(detail.tags, id: \.self) { tag in
                                         Button("#\(tag)") {
-                                            onTagSearch(tag)
+                                            onTagSearch(SearchRequest(keyword: tag, scope: .tag))
                                         }
                                         .font(.caption)
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
                                         .foregroundColor(AppTheme.text(scheme))
                                         .glassPill(scheme)
+                                        .contentShape(Capsule())
+                                        .buttonStyle(.plain)
                                     }
                                 }
                             }
@@ -487,11 +491,11 @@ struct AlbumDetailView: View {
         }
     }
 
-    private func load() async {
+    private func load(forceRefresh: Bool = false) async {
         isLoading = true
         errorMessage = nil
         do {
-            detail = try await store.api.album(id: albumId)
+            detail = try await store.api.album(id: albumId, forceRefresh: forceRefresh)
         } catch {
             errorMessage = error.localizedDescription
         }

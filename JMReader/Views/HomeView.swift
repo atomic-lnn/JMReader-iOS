@@ -1,14 +1,34 @@
 import SwiftUI
 
+private enum HomeRoute: Hashable {
+    case album(String)
+    case promote(PromoteSection)
+}
+
 struct HomeView: View {
     @EnvironmentObject private var store: LocalStore
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    let onTagSearch: (String) -> Void
+    let onTagSearch: (SearchRequest) -> Void
     @Binding var hideDock: Bool
 
-    @State private var navPath: [String] = []
+    @State private var navPath: [HomeRoute] = []
+    @State private var activeTab: DiscoverSectionTab = .promote
+
+    // 推荐（/promote）
+    @State private var promoteSections: [PromoteSection] = []
+    @State private var isLoadingPromote = false
+    @State private var promoteError: String?
+
+    // 最新（/latest）
+    @State private var latestItems: [AlbumSummary] = []
+    @State private var latestPage = 1
+    @State private var latestHasMore = true
+    @State private var isLoadingLatest = false
+    @State private var latestError: String?
+
+    // 热门榜（/categories/filter）
     @State private var kind: RankingKind = .week
     @State private var items: [AlbumSummary] = []
     @State private var page = 1
@@ -64,19 +84,19 @@ struct HomeView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 10)
 
-                    // 栞间式轻盈白底胶囊分段（周榜 / 月榜 / 日榜）
+                    // 一级三段：推荐 / 最新 / 热门榜
                     HStack(spacing: 4) {
-                        ForEach(RankingKind.allCases) { item in
-                            let active = (kind == item)
+                        ForEach(DiscoverSectionTab.allCases) { tab in
+                            let active = (activeTab == tab)
                             Button {
-                                if kind != item {
+                                if activeTab != tab {
                                     withAnimation(.easeInOut(duration: 0.18)) {
-                                        kind = item
+                                        activeTab = tab
                                     }
-                                    Task { await load(reset: true) }
+                                    ensureTabLoaded(tab)
                                 }
                             } label: {
-                                Text(item.title)
+                                Text(tab.title)
                                     .font(.system(size: 13, weight: active ? .semibold : .medium))
                                     .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
                                     .frame(maxWidth: .infinity)
@@ -100,89 +120,13 @@ struct HomeView: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
 
-                    if fallbackNotice {
-                        Text("今日榜单凌晨重置暂无数据，已自动显示本周热门")
-                            .font(.caption)
-                            .foregroundColor(AppTheme.textDim(scheme))
-                            .padding(.bottom, 6)
-                    }
-
-                    if let errorMessage, items.isEmpty {
-                        VStack(spacing: 14) {
-                            Image(systemName: "wifi.exclamationmark")
-                                .font(.system(size: 38))
-                                .foregroundColor(AppTheme.textDim(scheme))
-                            Text("榜单加载失败")
-                                .font(.headline)
-                                .foregroundColor(AppTheme.text(scheme))
-                            Text(errorMessage)
-                                .font(.caption)
-                                .foregroundColor(AppTheme.textDim(scheme))
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 28)
-                            Button {
-                                Task { await load(reset: true) }
-                            } label: {
-                                Text("重试")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(AppTheme.accentForeground(scheme))
-                                    .padding(.horizontal, 26)
-                                    .padding(.vertical, 10)
-                                    .background(Capsule().fill(AppTheme.accent(scheme)))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if isLoading && items.isEmpty {
-                        ProgressView("正在加载\(kind.title)…")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        ScrollView {
-                            LazyVGrid(columns: columns, spacing: 18) {
-                                ForEach(Array(items.enumerated()), id: \.element.id) { idx, album in
-                                    NavigationLink(value: album.id) {
-                                        AlbumCardView(
-                                            albumId: album.id,
-                                            title: album.title,
-                                            subtitle: album.author.isEmpty ? "JM\(album.id)" : album.author,
-                                            badge: String(format: "%02d", idx + 1)
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.horizontal, 18)
-                            .padding(.top, 4)
-
-                            if !items.isEmpty {
-                                HStack {
-                                    if isLoading {
-                                        ProgressView()
-                                    } else if items.count < total || items.count % 80 == 0 {
-                                        Button {
-                                            Task { await load(reset: false) }
-                                        } label: {
-                                            Text("加载下一页（第 \(page + 1) 页）")
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundColor(AppTheme.text(scheme))
-                                                .padding(.horizontal, 20)
-                                                .padding(.vertical, 9)
-                                                .liquidGlassPill(scheme)
-                                        }
-                                        .buttonStyle(.plain)
-                                    } else {
-                                        Text("共 \(items.count) 部作品")
-                                            .font(.caption)
-                                            .foregroundColor(AppTheme.textDim(scheme))
-                                    }
-                                }
-                                .padding(.top, 18)
-                                .padding(.bottom, 96)
-                            }
-                        }
-                        .refreshable {
-                            await load(reset: true)
-                        }
+                    switch activeTab {
+                    case .promote:
+                        promoteContent
+                    case .latest:
+                        latestContent
+                    case .ranking:
+                        rankingContent
                     }
                 }
             }
@@ -205,8 +149,13 @@ struct HomeView: View {
             } message: {
                 Text(directJumpError ?? "")
             }
-            .navigationDestination(for: String.self) { aid in
-                AlbumDetailView(albumId: aid, onTagSearch: onTagSearch)
+            .navigationDestination(for: HomeRoute.self) { route in
+                switch route {
+                case .album(let aid):
+                    AlbumDetailView(albumId: aid, onTagSearch: onTagSearch)
+                case .promote(let section):
+                    PromoteSectionDetailView(section: section)
+                }
             }
             .onChange(of: navPath) { path in
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -217,9 +166,278 @@ struct HomeView: View {
                 hideDock = !navPath.isEmpty
             }
             .task {
-                if items.isEmpty {
-                    await load(reset: true)
+                ensureTabLoaded(activeTab)
+            }
+        }
+    }
+
+    // MARK: - 推荐（/promote）
+
+    @ViewBuilder
+    private var promoteContent: some View {
+        if let promoteError, promoteSections.isEmpty {
+            errorStateView(title: "推荐加载失败", message: promoteError) {
+                Task { await loadPromote() }
+            }
+        } else if isLoadingPromote && promoteSections.isEmpty {
+            ProgressView("正在加载推荐内容…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    ForEach(promoteSections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(section.title)
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundColor(AppTheme.text(scheme))
+                                Spacer()
+                                NavigationLink(value: HomeRoute.promote(section)) {
+                                    HStack(spacing: 3) {
+                                        Text("查看更多")
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2.weight(.bold))
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(AppTheme.textDim(scheme))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 18)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    ForEach(section.items) { album in
+                                        NavigationLink(value: HomeRoute.album(album.id)) {
+                                            AlbumCardView(
+                                                albumId: album.id,
+                                                title: album.title,
+                                                subtitle: album.author.isEmpty ? "JM\(album.id)" : album.author
+                                            )
+                                            .frame(width: 132)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                            }
+                        }
+                    }
                 }
+                .padding(.top, 4)
+                .padding(.bottom, 96)
+            }
+            .refreshable {
+                await loadPromote(forceRefresh: true)
+            }
+        }
+    }
+
+    // MARK: - 最新（/latest）
+
+    @ViewBuilder
+    private var latestContent: some View {
+        if let latestError, latestItems.isEmpty {
+            errorStateView(title: "最新漫画加载失败", message: latestError) {
+                Task { await loadLatest(reset: true) }
+            }
+        } else if isLoadingLatest && latestItems.isEmpty {
+            ProgressView("正在加载最新漫画…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(latestItems) { album in
+                        NavigationLink(value: HomeRoute.album(album.id)) {
+                            AlbumCardView(
+                                albumId: album.id,
+                                title: album.title,
+                                subtitle: album.author.isEmpty ? "JM\(album.id)" : album.author
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
+
+                if !latestItems.isEmpty {
+                    HStack {
+                        if isLoadingLatest {
+                            ProgressView()
+                        } else if latestHasMore {
+                            Button {
+                                Task { await loadLatest(reset: false) }
+                            } label: {
+                                Text("加载下一页（第 \(latestPage + 1) 页）")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(AppTheme.text(scheme))
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 9)
+                                    .liquidGlassPill(scheme)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text("已显示全部 \(latestItems.count) 部作品")
+                                .font(.caption)
+                                .foregroundColor(AppTheme.textDim(scheme))
+                        }
+                    }
+                    .padding(.top, 18)
+                    .padding(.bottom, 96)
+                }
+            }
+            .refreshable {
+                await loadLatest(reset: true)
+            }
+        }
+    }
+
+    // MARK: - 热门榜（周/月/日/最多爱心/总排行/最多图片）
+
+    @ViewBuilder
+    private var rankingContent: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(RankingKind.allCases) { item in
+                    let active = (kind == item)
+                    Button {
+                        if kind != item {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                kind = item
+                                items = []
+                                fallbackNotice = false
+                            }
+                            Task { await load(reset: true) }
+                        }
+                    } label: {
+                        Text(item.title)
+                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                            .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 6.5)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(AppTheme.accent(scheme))
+                                } else {
+                                    Capsule()
+                                        .fill(AppTheme.card(scheme))
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+        .padding(.bottom, 10)
+
+        if fallbackNotice {
+            Text("今日榜单凌晨重置暂无数据，已自动显示本周热门")
+                .font(.caption)
+                .foregroundColor(AppTheme.textDim(scheme))
+                .padding(.bottom, 6)
+        }
+
+        if let errorMessage, items.isEmpty {
+            errorStateView(title: "榜单加载失败", message: errorMessage) {
+                Task { await load(reset: true) }
+            }
+        } else if isLoading && items.isEmpty {
+            ProgressView("正在加载\(kind.title)…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, album in
+                        NavigationLink(value: HomeRoute.album(album.id)) {
+                            AlbumCardView(
+                                albumId: album.id,
+                                title: album.title,
+                                subtitle: album.author.isEmpty ? "JM\(album.id)" : album.author,
+                                badge: String(format: "%02d", idx + 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 4)
+
+                if !items.isEmpty {
+                    HStack {
+                        if isLoading {
+                            ProgressView()
+                        } else if items.count < total || items.count % 80 == 0 {
+                            Button {
+                                Task { await load(reset: false) }
+                            } label: {
+                                Text("加载下一页（第 \(page + 1) 页）")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(AppTheme.text(scheme))
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 9)
+                                    .liquidGlassPill(scheme)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text("共 \(items.count) 部作品")
+                                .font(.caption)
+                                .foregroundColor(AppTheme.textDim(scheme))
+                        }
+                    }
+                    .padding(.top, 18)
+                    .padding(.bottom, 96)
+                }
+            }
+            .refreshable {
+                await load(reset: true, forceRefresh: true)
+            }
+        }
+    }
+
+    private func errorStateView(title: String, message: String, onRetry: @escaping () -> Void) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 38))
+                .foregroundColor(AppTheme.textDim(scheme))
+            Text(title)
+                .font(.headline)
+                .foregroundColor(AppTheme.text(scheme))
+            Text(message)
+                .font(.caption)
+                .foregroundColor(AppTheme.textDim(scheme))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+            Button(action: onRetry) {
+                Text("重试")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(AppTheme.accentForeground(scheme))
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(AppTheme.accent(scheme)))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Actions & Loaders
+
+    private func ensureTabLoaded(_ tab: DiscoverSectionTab) {
+        switch tab {
+        case .promote:
+            if promoteSections.isEmpty && !isLoadingPromote {
+                Task { await loadPromote() }
+            }
+        case .latest:
+            if latestItems.isEmpty && !isLoadingLatest {
+                Task { await loadLatest(reset: true) }
+            }
+        case .ranking:
+            if items.isEmpty && !isLoading {
+                Task { await load(reset: true) }
             }
         }
     }
@@ -230,17 +448,57 @@ struct HomeView: View {
             directJumpError = "请输入有效的数字车号（如 422866）。"
             return
         }
-        navPath.append(digits)
+        navPath.append(.album(digits))
     }
 
-    private func load(reset: Bool) async {
+    private func loadPromote(forceRefresh: Bool = false) async {
+        if isLoadingPromote { return }
+        isLoadingPromote = true
+        promoteError = nil
+        do {
+            promoteSections = try await store.api.promoteSections(forceRefresh: forceRefresh)
+        } catch {
+            promoteError = error.localizedDescription
+        }
+        isLoadingPromote = false
+    }
+
+    private func loadLatest(reset: Bool) async {
+        if isLoadingLatest && !reset { return }
+        isLoadingLatest = true
+        latestError = nil
+        let targetPage = reset ? 1 : (latestPage + 1)
+        do {
+            let list = try await store.api.latest(page: targetPage)
+            if reset {
+                latestItems = list
+                latestHasMore = !list.isEmpty
+            } else {
+                let existing = Set(latestItems.map(\.id))
+                let fresh = list.filter { !existing.contains($0.id) }
+                latestItems.append(contentsOf: fresh)
+                latestHasMore = !list.isEmpty
+            }
+            latestPage = targetPage
+        } catch {
+            latestError = error.localizedDescription
+        }
+        isLoadingLatest = false
+    }
+
+    private func load(reset: Bool, forceRefresh: Bool = false) async {
         if isLoading && !reset { return }
         isLoading = true
         errorMessage = nil
         let targetPage = reset ? 1 : (page + 1)
         let reqKind = kind
         do {
-            let resp = try await store.api.ranking(kind: reqKind, category: .all, page: targetPage)
+            let resp = try await store.api.ranking(
+                kind: reqKind,
+                category: .all,
+                page: targetPage,
+                forceRefresh: forceRefresh
+            )
             guard reqKind == kind else { return }
             if reset {
                 items = resp.items
@@ -254,6 +512,151 @@ struct HomeView: View {
             fallbackNotice = resp.fallbackToWeek
         } catch {
             if reqKind == kind {
+                errorMessage = error.localizedDescription
+            }
+        }
+        isLoading = false
+    }
+}
+
+private struct PromoteSectionDetailView: View {
+    @EnvironmentObject private var store: LocalStore
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    let section: PromoteSection
+
+    @State private var items: [AlbumSummary] = []
+    @State private var page = 1
+    @State private var total = 0
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+
+    private var columns: [GridItem] {
+        if horizontalSizeClass == .regular {
+            return [GridItem(.adaptive(minimum: 168, maximum: 220), spacing: 14)]
+        }
+        return [
+            GridItem(.flexible(), spacing: 14),
+            GridItem(.flexible(), spacing: 14),
+        ]
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            AppTheme.ambientBackground(scheme)
+
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(items) { album in
+                        NavigationLink(value: HomeRoute.album(album.id)) {
+                            AlbumCardView(
+                                albumId: album.id,
+                                title: album.title,
+                                subtitle: album.author.isEmpty ? "JM\(album.id)" : album.author
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 60)
+
+                if isLoading {
+                    ProgressView().padding(.vertical, 20)
+                } else if let errorMessage, items.isEmpty {
+                    VStack(spacing: 10) {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundColor(AppTheme.textDim(scheme))
+                        Button("重试") {
+                            Task { await load(reset: true) }
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                    .padding(.vertical, 32)
+                } else if items.count < total || (items.count > 0 && items.count % 20 == 0) {
+                    Button {
+                        Task { await load(reset: false) }
+                    } label: {
+                        Text("加载下一页（第 \(page + 1) 页）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(AppTheme.text(scheme))
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 9)
+                            .liquidGlassPill(scheme)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 18)
+                }
+                Color.clear.frame(height: 32)
+            }
+            .refreshable {
+                await load(reset: true)
+            }
+
+            // 顶部悬浮毛玻璃导航栏
+            ZStack {
+                ScrollEdgeFade(edge: .top, height: 74)
+                    .ignoresSafeArea(edges: .top)
+
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(AppTheme.text(scheme))
+                            .frame(width: 40, height: 40)
+                            .liquidGlassCircle(scheme)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Text(section.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(AppTheme.text(scheme))
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Color.clear.frame(width: 40, height: 40)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .task {
+            if items.isEmpty {
+                items = section.items
+                total = section.items.count
+                await load(reset: true)
+            }
+        }
+    }
+
+    private func load(reset: Bool) async {
+        if isLoading && !reset { return }
+        isLoading = true
+        errorMessage = nil
+        let targetPage = reset ? 1 : (page + 1)
+        do {
+            let res = try await store.api.promoteList(section: section, page: targetPage)
+            if reset {
+                if !res.items.isEmpty {
+                    items = res.items
+                }
+            } else {
+                let existing = Set(items.map(\.id))
+                items.append(contentsOf: res.items.filter { !existing.contains($0.id) })
+            }
+            page = targetPage
+            total = max(res.total, items.count)
+        } catch {
+            if items.isEmpty {
                 errorMessage = error.localizedDescription
             }
         }

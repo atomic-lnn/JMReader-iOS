@@ -29,7 +29,7 @@ struct LibraryView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    let onTagSearch: (String) -> Void
+    let onTagSearch: (SearchRequest) -> Void
     @Binding var hideDock: Bool
 
     @State private var navPath: [String] = []

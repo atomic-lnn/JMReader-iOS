@@ -39,10 +39,37 @@ enum ChineseTextHelper {
     }
 }
 
+enum DiscoverSectionTab: String, CaseIterable, Identifiable {
+    case promote = "promote"
+    case latest = "latest"
+    case ranking = "ranking"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .promote: return "推荐"
+        case .latest: return "最新"
+        case .ranking: return "热门榜"
+        }
+    }
+}
+
+struct PromoteSection: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let type: String
+    let slug: String
+    let items: [AlbumSummary]
+}
+
 enum RankingKind: String, CaseIterable, Identifiable, Codable {
     case week = "week"
     case month = "month"
     case day = "day"
+    case likes = "likes"
+    case views = "views"
+    case pictures = "pictures"
 
     var id: String { rawValue }
 
@@ -51,6 +78,9 @@ enum RankingKind: String, CaseIterable, Identifiable, Codable {
         case .week: return "本周热门"
         case .month: return "本月热门"
         case .day: return "今日热门"
+        case .likes: return "最多爱心"
+        case .views: return "总排行"
+        case .pictures: return "最多图片"
         }
     }
 
@@ -59,6 +89,9 @@ enum RankingKind: String, CaseIterable, Identifiable, Codable {
         case .week: return "mv_w"
         case .month: return "mv_m"
         case .day: return "mv_t"
+        case .likes: return "tf"
+        case .views: return "mv"
+        case .pictures: return "mp"
         }
     }
 }
@@ -95,6 +128,8 @@ enum SearchOrder: String, CaseIterable, Identifiable, Codable {
     case latest = "mr"
     case likes = "tf"
     case views = "mv"
+    case week = "mv_w"
+    case month = "mv_m"
     case pictures = "mp"
     case favoriteFirst = "fav"
 
@@ -103,12 +138,58 @@ enum SearchOrder: String, CaseIterable, Identifiable, Codable {
     var title: String {
         switch self {
         case .latest: return "最新"
-        case .likes: return "点心最多"
+        case .likes: return "最多爱心"
         case .views: return "最多浏览"
+        case .week: return "本周热门"
+        case .month: return "本月热门"
         case .pictures: return "最多图片"
-        case .favoriteFirst: return "收藏优先"
+        case .favoriteFirst: return "本地收藏优先"
         }
     }
+
+    var serverOrder: String {
+        self == .favoriteFirst ? SearchOrder.likes.rawValue : rawValue
+    }
+}
+
+enum SearchScope: String, CaseIterable, Identifiable, Codable {
+    case all = "0"
+    case author = "2"
+    case tag = "3"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "综合"
+        case .author: return "作者"
+        case .tag: return "标签"
+        }
+    }
+}
+
+enum SearchTimeRange: String, CaseIterable, Identifiable, Codable {
+    case all = "a"
+    case today = "t"
+    case week = "w"
+    case month = "m"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部时间"
+        case .today: return "今日"
+        case .week: return "本周"
+        case .month: return "本月"
+        }
+    }
+}
+
+struct SearchRequest: Equatable {
+    let id = UUID()
+    let keyword: String
+    let scope: SearchScope
 }
 
 enum ReaderMode: String, CaseIterable, Identifiable, Codable {

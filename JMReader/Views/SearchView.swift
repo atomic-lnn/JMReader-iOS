@@ -5,20 +5,23 @@ struct SearchView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @Binding var externalKeyword: String
-    let onTagSearch: (String) -> Void
+    @Binding var externalRequest: SearchRequest?
+    let onTagSearch: (SearchRequest) -> Void
     @Binding var hideDock: Bool
 
     @State private var navPath: [String] = []
     @State private var query = ""
     @State private var activeKeyword = ""
     @State private var selectedCategory: JMComicCategory = .all
+    @State private var scope: SearchScope = .all
+    @State private var timeRange: SearchTimeRange = .all
     @State private var order: SearchOrder = .latest
     @State private var items: [AlbumSummary] = []
     @State private var page = 1
     @State private var total = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var hotTags: [String] = []
 
     private var columns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -87,6 +90,65 @@ struct SearchView: View {
                     )
                     .padding(.horizontal, 18)
 
+                    // 搜索维度（综合 / 作者 / 标签）+ 时间范围
+                    HStack(spacing: 6) {
+                        ForEach(SearchScope.allCases) { s in
+                            let active = (scope == s)
+                            Button {
+                                if scope != s {
+                                    scope = s
+                                    if !activeKeyword.isEmpty {
+                                        Task { await runSearch(activeKeyword, reset: true) }
+                                    }
+                                }
+                            } label: {
+                                Text(s.title)
+                                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                    .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5.5)
+                                    .background(
+                                        Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Spacer()
+
+                        Menu {
+                            ForEach(SearchTimeRange.allCases) { range in
+                                Button {
+                                    if timeRange != range {
+                                        timeRange = range
+                                        if !activeKeyword.isEmpty {
+                                            Task { await runSearch(activeKeyword, reset: true) }
+                                        }
+                                    }
+                                } label: {
+                                    if timeRange == range {
+                                        Label(range.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(range.title)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text(timeRange.title)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 10, weight: .semibold))
+                            }
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(timeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(Capsule().fill(AppTheme.card(scheme)))
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+
                     // 分类筛选栏（搜索栏下方，参考栞间题材筛选风格）
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -115,35 +177,41 @@ struct SearchView: View {
                         .padding(.vertical, 10)
                     }
 
-                    if !activeKeyword.isEmpty {
-                        HStack(spacing: 4) {
-                            ForEach(SearchOrder.allCases) { item in
-                                let active = (order == item)
-                                Button {
-                                    if order != item {
-                                        order = item
-                                        Task { await runSearch(activeKeyword, reset: true) }
-                                    }
-                                } label: {
-                                    Text(item.title)
-                                        .font(.system(size: 12.5, weight: active ? .semibold : .medium))
-                                        .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 7)
-                                        .background {
-                                            if active {
-                                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                    .fill(AppTheme.surface(scheme))
-                                                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.22 : 0.05), radius: 3, y: 1)
+                    if !activeKeyword.isEmpty || selectedCategory != .all {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(SearchOrder.allCases) { item in
+                                    let active = (order == item)
+                                    Button {
+                                        if order != item {
+                                            order = item
+                                            if isBrowsingCategory {
+                                                Task { await loadCategory(selectedCategory, reset: true) }
+                                            } else {
+                                                Task { await runSearch(activeKeyword, reset: true) }
                                             }
                                         }
+                                    } label: {
+                                        Text(item.title)
+                                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                                            .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6.5)
+                                            .background {
+                                                if active {
+                                                    Capsule()
+                                                        .fill(AppTheme.accent(scheme))
+                                                } else {
+                                                    Capsule()
+                                                        .fill(AppTheme.card(scheme))
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
                             }
+                            .padding(.horizontal, 18)
                         }
-                        .padding(3)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppTheme.card(scheme)))
-                        .padding(.horizontal, 18)
                         .padding(.bottom, 8)
                     }
 
@@ -196,7 +264,8 @@ struct SearchView: View {
                     } else {
                         ScrollView {
                             HStack {
-                                Text(isBrowsingCategory ? "\(selectedCategory.title) · 共 \(total) 部" : "共 \(total) 条 · \(order.title)")
+                                let scopeSuffix = scope == .all ? "" : " · \(scope.title)"
+                                Text(isBrowsingCategory ? "\(selectedCategory.title) · 共 \(total) 部 · \(order.title)" : "共 \(total) 条\(scopeSuffix) · \(order.title)")
                                     .font(.caption)
                                     .foregroundColor(AppTheme.textDim(scheme))
                                 Spacer()
@@ -251,14 +320,8 @@ struct SearchView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .onChange(of: externalKeyword) { kw in
-                let trimmed = kw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    query = trimmed
-                    selectedCategory = .all
-                    externalKeyword = ""
-                    Task { await runSearch(trimmed, reset: true) }
-                }
+            .onChange(of: externalRequest) { _ in
+                consumeExternalRequest()
             }
             .onChange(of: navPath) { path in
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -270,46 +333,85 @@ struct SearchView: View {
             }
             .onAppear {
                 hideDock = !navPath.isEmpty
+                consumeExternalRequest()
+            }
+            .task {
+                if hotTags.isEmpty {
+                    hotTags = await store.api.hotTags()
+                }
             }
         }
     }
 
     private var recentHistoryView: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 18) {
                 if !store.searches.isEmpty {
-                    HStack {
-                        Text("最近搜索")
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("最近搜索")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(AppTheme.text(scheme))
+                            Spacer()
+                            Button("清空") {
+                                store.clearSearches()
+                            }
+                            .font(.caption)
+                            .foregroundColor(AppTheme.textDim(scheme))
+                        }
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
+                            ForEach(store.searches, id: \.self) { kw in
+                                Button {
+                                    query = kw
+                                    selectedCategory = .all
+                                    Task { await runSearch(kw, reset: true) }
+                                } label: {
+                                    Text(kw)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .frame(maxWidth: .infinity)
+                                        .foregroundColor(AppTheme.text(scheme))
+                                        .glassPill(scheme)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+
+                if !hotTags.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("热门搜索")
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(AppTheme.text(scheme))
-                        Spacer()
-                        Button("清空") {
-                            store.clearSearches()
-                        }
-                        .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
-                    }
 
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
-                        ForEach(store.searches, id: \.self) { kw in
-                            Button {
-                                query = kw
-                                selectedCategory = .all
-                                Task { await runSearch(kw, reset: true) }
-                            } label: {
-                                Text(kw)
-                                    .font(.caption)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .frame(maxWidth: .infinity)
-                                    .foregroundColor(AppTheme.text(scheme))
-                                    .glassPill(scheme)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 84), spacing: 8)], spacing: 8) {
+                            ForEach(hotTags, id: \.self) { tag in
+                                Button {
+                                    query = tag
+                                    scope = .tag
+                                    selectedCategory = .all
+                                    Task { await runSearch(tag, reset: true) }
+                                } label: {
+                                    Text(tag)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 8)
+                                        .frame(maxWidth: .infinity)
+                                        .foregroundColor(AppTheme.text(scheme))
+                                        .glassPill(scheme)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
-                } else {
+                }
+
+                if store.searches.isEmpty && hotTags.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 36))
@@ -344,30 +446,48 @@ struct SearchView: View {
         if isLoading && !reset { return }
         isLoading = true
         errorMessage = nil
+        if reset {
+            items = []
+        }
         let targetPage = reset ? 1 : (page + 1)
+        let reqOrder = order
         do {
-            let resp = try await store.api.ranking(kind: .week, category: cat, page: targetPage)
-            guard selectedCategory == cat && activeKeyword.isEmpty else { return }
-            let favSet = store.favoriteIdSet
-            let mapped = resp.items.map { item -> AlbumSummary in
-                var copy = item
-                copy.isFavorite = copy.isFavorite || favSet.contains(item.id)
-                return copy
-            }
+            let resp = try await store.api.categoryFilter(
+                category: cat,
+                order: reqOrder,
+                page: targetPage,
+                localFavoriteIds: store.favoriteIdSet
+            )
+            guard selectedCategory == cat && activeKeyword.isEmpty && order == reqOrder else { return }
             if reset {
-                items = mapped
+                items = resp.items
             } else {
                 let existing = Set(items.map(\.id))
-                items.append(contentsOf: mapped.filter { !existing.contains($0.id) })
+                items.append(contentsOf: resp.items.filter { !existing.contains($0.id) })
             }
             page = resp.page
             total = resp.total
         } catch {
-            if selectedCategory == cat {
+            if selectedCategory == cat && order == reqOrder {
                 errorMessage = error.localizedDescription
             }
         }
         isLoading = false
+    }
+
+    private func consumeExternalRequest() {
+        guard let req = externalRequest else { return }
+        externalRequest = nil
+        let trimmed = req.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !navPath.isEmpty {
+            navPath.removeAll()
+        }
+        hideDock = false
+        query = trimmed
+        scope = req.scope
+        selectedCategory = .all
+        Task { await runSearch(trimmed, reset: true) }
     }
 
     private func runSearch(_ keyword: String, reset: Bool) async {
@@ -378,17 +498,23 @@ struct SearchView: View {
         errorMessage = nil
         activeKeyword = trimmed
         if reset {
+            items = []
             store.addSearch(trimmed)
         }
         let targetPage = reset ? 1 : (page + 1)
+        let reqOrder = order
+        let reqScope = scope
+        let reqTime = timeRange
         do {
             let resp = try await store.api.search(
                 keyword: trimmed,
                 page: targetPage,
-                order: order,
+                order: reqOrder,
+                scope: reqScope,
+                timeRange: reqTime,
                 localFavoriteIds: store.favoriteIdSet
             )
-            guard activeKeyword == trimmed else { return }
+            guard activeKeyword == trimmed && order == reqOrder && scope == reqScope && timeRange == reqTime else { return }
             if reset {
                 items = resp.items
             } else {
@@ -398,7 +524,7 @@ struct SearchView: View {
             page = resp.page
             total = resp.total
         } catch {
-            if activeKeyword == trimmed {
+            if activeKeyword == trimmed && order == reqOrder && scope == reqScope && timeRange == reqTime {
                 errorMessage = error.localizedDescription
             }
         }
