@@ -408,6 +408,7 @@ struct AppSettings: Codable, Equatable {
     var autoRefreshDomains: Bool = true
     var enableAppLock: Bool = false
     var clipboardCodeDetect: Bool = true
+    var autoStitchSlices: Bool = true
 
     init() {}
 
@@ -429,6 +430,7 @@ struct AppSettings: Codable, Equatable {
         autoRefreshDomains = try c.decodeIfPresent(Bool.self, forKey: .autoRefreshDomains) ?? true
         enableAppLock = try c.decodeIfPresent(Bool.self, forKey: .enableAppLock) ?? false
         clipboardCodeDetect = try c.decodeIfPresent(Bool.self, forKey: .clipboardCodeDetect) ?? true
+        autoStitchSlices = try c.decodeIfPresent(Bool.self, forKey: .autoStitchSlices) ?? true
     }
 }
 

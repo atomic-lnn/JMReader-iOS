@@ -33,6 +33,54 @@ enum ImageSizingHelper {
         return (image.size.width / image.size.height) > 1.15
     }
 
+    /// 判断图片是否为服务器按高度硬切产生的超扁边角碎片（高宽比 < 0.45，即宽高比 > 2.22）
+    static func isThinSlice(_ image: UIImage) -> Bool {
+        guard image.size.width > 0, image.size.height > 0 else { return false }
+        return (image.size.height / image.size.width) < 0.45
+    }
+
+    /// 将主图与其紧邻的服务器硬切边角碎片垂直无缝拼接为一张完整长图
+    static func stitchVertically(_ images: [UIImage]) -> UIImage {
+        guard let first = images.first, images.count > 1, first.size.width > 0 else {
+            return images.first ?? UIImage()
+        }
+        let targetW = first.size.width
+        var scaledHeights: [CGFloat] = []
+        var totalH: CGFloat = 0
+        for img in images {
+            guard img.size.width > 0, img.size.height > 0 else {
+                scaledHeights.append(0)
+                continue
+            }
+            let h = img.size.height * (targetW / img.size.width)
+            scaledHeights.append(h)
+            totalH += h
+        }
+        guard totalH > 0 else { return first }
+
+        let maxEdge: CGFloat = 4096
+        let ratio = min(1.0, maxEdge / max(targetW, totalH))
+        let drawW = floor(targetW * ratio)
+        let drawH = floor(totalH * ratio)
+        guard drawW > 0, drawH > 0 else { return first }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: drawW, height: drawH), format: format)
+        return renderer.image { ctx in
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: drawW, height: drawH))
+            var y: CGFloat = 0
+            for (idx, img) in images.enumerated() {
+                let h = scaledHeights[idx] * ratio
+                guard h > 0 else { continue }
+                img.draw(in: CGRect(x: 0, y: y, width: drawW, height: h))
+                y += h
+            }
+        }
+    }
+
     /// 将两张单页图按日漫「左=下一页，右=当前页」等高拼接，用于双页模式原生双指缩放
     static func composeSpread(left: UIImage?, right: UIImage) -> UIImage {
         guard let left else { return right }

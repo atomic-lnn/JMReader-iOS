@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+private struct DisplayPageGroup: Identifiable, Hashable {
+    let pages: [Int]
+    var id: Int { pages[0] }
+}
+
 struct ReaderLaunchConfig: Identifiable {
     let id = UUID()
     let albumId: String
@@ -48,6 +53,7 @@ struct ReaderView: View {
     @State private var localFiles: [URL] = []
     @State private var loadedImages: [Int: UIImage] = [:]
     @State private var pageAspectRatios: [Int: CGFloat] = [:]
+    @State private var pagePixelSizes: [Int: CGSize] = [:]
     @State private var failedPages: Set<Int> = []
     @State private var inFlightPages: Set<Int> = []
 
@@ -55,6 +61,7 @@ struct ReaderView: View {
     @State private var scaleMode: ImageScaleMode = .fitWidth
     @State private var pageSpacing: PageSpacingMode = .seamless
     @State private var widthPercent: Int = 100
+    @State private var autoStitchSlices: Bool = true
 
     @State private var showBars = true
     @State private var showDisplayPanel = false
@@ -65,6 +72,8 @@ struct ReaderView: View {
     @State private var chapterGen = 0
     @State private var pendingScrollTarget: Int? = nil
     @State private var spreadCache: [String: UIImage] = [:]
+    @State private var stitchedCache: [String: UIImage] = [:]
+    @State private var dismissedSliceHint: Bool = false
     @State private var pageTasks: [Int: Task<Void, Never>] = [:]
     @State private var availableImageDomains: [String] = []
     @State private var selectedImageDomain: String = ""
@@ -136,6 +145,11 @@ struct ReaderView: View {
             if showBars {
                 VStack(spacing: 0) {
                     topBar
+                    if hasDetectedThinSlices && !dismissedSliceHint {
+                        sliceHintBanner
+                            .padding(.top, 10)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     Spacer()
                     if showDisplayPanel {
                         displaySettingsPanel
@@ -145,6 +159,14 @@ struct ReaderView: View {
                 }
                 .environment(\.colorScheme, barScheme)
                 .transition(.opacity)
+            } else if hasDetectedThinSlices && !dismissedSliceHint {
+                VStack(spacing: 0) {
+                    sliceHintBanner
+                        .padding(.top, 12)
+                    Spacer()
+                }
+                .environment(\.colorScheme, barScheme)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .statusBarHidden(!showBars)
@@ -158,6 +180,7 @@ struct ReaderView: View {
             scaleMode = store.settings.imageScaleMode
             pageSpacing = store.settings.pageSpacing
             widthPercent = store.settings.readerWidthPercent
+            autoStitchSlices = store.settings.autoStitchSlices
             keepAwake = store.settings.keepScreenAwake
             dimInDark = store.settings.dimImagesInDarkMode
             UIApplication.shared.isIdleTimerDisabled = keepAwake
@@ -292,12 +315,28 @@ struct ReaderView: View {
     }
 
     private var singlePageReaderView: some View {
-        GeometryReader { geo in
-            TabView(selection: $currentPage) {
-                ForEach(1...max(1, totalPages), id: \.self) { pageNum in
+        let groups = displayGroups
+        let selectionBinding = Binding<Int>(
+            get: { groupStartPage(for: currentPage, in: groups) },
+            set: { newPage in
+                if currentPage != newPage {
+                    currentPage = newPage
+                }
+            }
+        )
+
+        return GeometryReader { geo in
+            TabView(selection: selectionBinding) {
+                ForEach(groups) { group in
+                    let startPage = group.id
+                    let sKey = stitchKey(for: group.pages)
+                    let isMulti = group.pages.count > 1
+                    let allReady = isMulti && group.pages.allSatisfy { loadedImages[$0] != nil }
+                    let displayImg = isMulti ? (stitchedCache[sKey] ?? loadedImages[startPage]) : loadedImages[startPage]
+
                     ZStack {
                         Color.black
-                        if let img = loadedImages[pageNum] {
+                        if let img = displayImg {
                             ZoomablePageView(
                                 image: img,
                                 scaleMode: scaleMode,
@@ -305,18 +344,28 @@ struct ReaderView: View {
                                 onSingleTap: toggleBars
                             )
                             .frame(width: geo.size.width, height: geo.size.height)
-                        } else if failedPages.contains(pageNum) {
-                            retryPlaceholder(pageNum)
+                        } else if failedPages.contains(startPage) {
+                            retryPlaceholder(startPage)
                         } else {
-                            ProgressView("第 \(pageNum) 页")
+                            ProgressView("第 \(startPage) 页")
                                 .tint(.white)
                                 .foregroundColor(.white.opacity(0.75))
                         }
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .tag(pageNum)
+                    .tag(startPage)
+                    .task(id: allReady ? sKey : "") {
+                        guard allReady, stitchedCache[sKey] == nil else { return }
+                        let imgs = group.pages.compactMap { loadedImages[$0] }
+                        guard imgs.count == group.pages.count else { return }
+                        let stitched = await Task.detached(priority: .userInitiated) { () -> UIImage in
+                            ImageSizingHelper.stitchVertically(imgs)
+                        }.value
+                        guard sKey.hasPrefix("\(chapterGen)-") else { return }
+                        storeStitchedImage(stitched, forKey: sKey)
+                    }
                     .onAppear {
-                        loadWindow(around: pageNum)
+                        loadWindow(around: startPage)
                     }
                 }
             }
@@ -331,21 +380,43 @@ struct ReaderView: View {
     }
 
     private var doublePageReaderView: some View {
-        GeometryReader { geo in
+        let groups = displayGroups
+        let curIdx = groupIndex(for: currentPage, in: groups)
+        let curGroup = curIdx < groups.count ? groups[curIdx] : DisplayPageGroup(pages: [currentPage])
+        let curStart = curGroup.id
+        let curStitchKey = stitchKey(for: curGroup.pages)
+        let curMulti = curGroup.pages.count > 1
+        let curAllReady = curGroup.pages.allSatisfy { loadedImages[$0] != nil }
+        let curResolved = curMulti ? (stitchedCache[curStitchKey] ?? loadedImages[curStart]) : loadedImages[curStart]
+
+        let nextGroup: DisplayPageGroup? = (curIdx + 1 < groups.count) ? groups[curIdx + 1] : nil
+        let nextMulti = (nextGroup?.pages.count ?? 0) > 1
+        let nextStitchKey = nextGroup.map { stitchKey(for: $0.pages) } ?? ""
+        let nextAllReady = nextGroup.map { grp in grp.pages.allSatisfy { loadedImages[$0] != nil } } ?? false
+        let nextResolved = nextGroup.flatMap { grp in
+            nextMulti ? (stitchedCache[nextStitchKey] ?? loadedImages[grp.id]) : loadedImages[grp.id]
+        }
+
+        return GeometryReader { geo in
             ZStack {
                 Color.black
 
-                if let curImg = loadedImages[currentPage] {
+                if let curImg = curResolved {
                     let currentIsSpread = ImageSizingHelper.isWideSpread(curImg)
                     let currentIsTall = curImg.size.width > 0 && (curImg.size.height / curImg.size.width) > 2.4
-                    let singleOnly = currentIsSpread || currentIsTall
-                    let nextPageNum = currentPage + 1
-                    let nextImg = (!singleOnly && nextPageNum <= totalPages) ? loadedImages[nextPageNum] : nil
-                    let wantsSpread = nextImg.map { img in
+                    let currentIsThin = !autoStitchSlices && ImageSizingHelper.isThinSlice(curImg)
+                    let singleOnly = currentIsSpread || currentIsTall || currentIsThin
+
+                    let canPairNext = !singleOnly && nextGroup != nil
+                    let validNextImg: UIImage? = canPairNext ? nextResolved : nil
+                    let wantsSpread = validNextImg.map { img in
                         let isTall = img.size.width > 0 && (img.size.height / img.size.width) > 2.4
-                        return !ImageSizingHelper.isWideSpread(img) && !isTall
+                        let isThin = !autoStitchSlices && ImageSizingHelper.isThinSlice(img)
+                        return !ImageSizingHelper.isWideSpread(img) && !isTall && !isThin
                     } ?? false
-                    let spreadKey = "\(chapterGen)-\(currentPage)"
+
+                    let spreadKey = "\(curStitchKey)|\(nextStitchKey)"
+                    let spreadTaskKey = "\(spreadKey)|\(curAllReady ? 1 : 0)|\(nextAllReady ? 1 : 0)|\(wantsSpread ? 1 : 0)"
                     let displayImage = wantsSpread ? (spreadCache[spreadKey] ?? curImg) : curImg
 
                     ZoomablePageView(
@@ -356,14 +427,49 @@ struct ReaderView: View {
                         onZoomChanged: { doublePageZoomed = $0 }
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
-                    .id("spread-\(chapterIndex)-\(currentPage)")
-                    .task(id: wantsSpread ? spreadKey : "") {
-                        guard wantsSpread, spreadCache[spreadKey] == nil, let left = nextImg else { return }
-                        let right = curImg
+                    .id("spread-\(chapterIndex)-\(curStart)")
+                    .task(id: spreadTaskKey) {
+                        var rightImg = curImg
+                        if curMulti, curAllReady {
+                            if let cached = stitchedCache[curStitchKey] {
+                                rightImg = cached
+                            } else {
+                                let imgs = curGroup.pages.compactMap { loadedImages[$0] }
+                                if imgs.count == curGroup.pages.count {
+                                    let stitched = await Task.detached(priority: .userInitiated) { () -> UIImage in
+                                        ImageSizingHelper.stitchVertically(imgs)
+                                    }.value
+                                    guard curStitchKey.hasPrefix("\(chapterGen)-") else { return }
+                                    storeStitchedImage(stitched, forKey: curStitchKey)
+                                    rightImg = stitched
+                                }
+                            }
+                        }
+
+                        guard wantsSpread, let nextGrp = nextGroup else { return }
+                        var leftImg = validNextImg
+                        if nextMulti, nextAllReady {
+                            if let cached = stitchedCache[nextStitchKey] {
+                                leftImg = cached
+                            } else {
+                                let imgs = nextGrp.pages.compactMap { loadedImages[$0] }
+                                if imgs.count == nextGrp.pages.count {
+                                    let stitched = await Task.detached(priority: .userInitiated) { () -> UIImage in
+                                        ImageSizingHelper.stitchVertically(imgs)
+                                    }.value
+                                    guard nextStitchKey.hasPrefix("\(chapterGen)-") else { return }
+                                    storeStitchedImage(stitched, forKey: nextStitchKey)
+                                    leftImg = stitched
+                                }
+                            }
+                        }
+
+                        guard let left = leftImg, spreadCache[spreadKey] == nil else { return }
+                        let right = rightImg
                         let composed = await Task.detached(priority: .userInitiated) { () -> UIImage in
                             ImageSizingHelper.composeSpread(left: left, right: right)
                         }.value
-                        guard spreadKey == "\(chapterGen)-\(currentPage)" else { return }
+                        guard spreadKey.hasPrefix("\(chapterGen)-") else { return }
                         spreadCache = [spreadKey: composed]
                     }
                     .simultaneousGesture(
@@ -373,21 +479,28 @@ struct ReaderView: View {
                                 guard !doublePageZoomed, horizontal else { return }
                                 if val.translation.width > 44 {
                                     doublePageZoomed = false
-                                    advanceDoublePage(step: wantsSpread ? 2 : 1)
+                                    advanceDoubleGroup(from: curIdx, delta: wantsSpread ? 2 : 1, groups: groups)
                                 } else if val.translation.width < -44 {
                                     doublePageZoomed = false
-                                    let prevSingleOnly = loadedImages[currentPage - 1].map { img in
-                                        let isTall = img.size.width > 0 && (img.size.height / img.size.width) > 2.4
-                                        return ImageSizingHelper.isWideSpread(img) || isTall
-                                    } ?? false
-                                    advanceDoublePage(step: prevSingleOnly ? -1 : -2)
+                                    let prevSingleOnly: Bool = {
+                                        guard curIdx > 0 else { return true }
+                                        let prevGrp = groups[curIdx - 1]
+                                        let pKey = stitchKey(for: prevGrp.pages)
+                                        let prevImg = (prevGrp.pages.count > 1 ? stitchedCache[pKey] : nil) ?? loadedImages[prevGrp.id]
+                                        return prevImg.map { img in
+                                            let isTall = img.size.width > 0 && (img.size.height / img.size.width) > 2.4
+                                            let isThin = !autoStitchSlices && ImageSizingHelper.isThinSlice(img)
+                                            return ImageSizingHelper.isWideSpread(img) || isTall || isThin
+                                        } ?? false
+                                    }()
+                                    advanceDoubleGroup(from: curIdx, delta: prevSingleOnly ? -1 : -2, groups: groups)
                                 }
                             }
                     )
-                } else if failedPages.contains(currentPage) {
-                    retryPlaceholder(currentPage)
+                } else if failedPages.contains(curStart) {
+                    retryPlaceholder(curStart)
                 } else {
-                    ProgressView("第 \(currentPage) 页")
+                    ProgressView("第 \(curStart) 页")
                         .tint(.white)
                         .foregroundColor(.white.opacity(0.75))
                 }
@@ -396,7 +509,7 @@ struct ReaderView: View {
         }
         .ignoresSafeArea()
         .onAppear {
-            loadWindow(around: currentPage)
+            loadWindow(around: curStart)
         }
     }
 
@@ -488,6 +601,60 @@ struct ReaderView: View {
     }
 
     // MARK: - 栞间风格毛玻璃顶底栏 + 画面面板 + 目录抽屉
+
+    private var sliceHintBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "rectangle.split.1x2")
+                .font(.caption.weight(.semibold))
+                .foregroundColor(.orange)
+
+            Text(autoStitchSlices ? "检测到切片长图，已自动拼合碎片" : "检测到切片长图，建议切换连续滚动")
+                .font(.caption)
+                .foregroundColor(AppTheme.text(barScheme))
+                .lineLimit(1)
+
+            Button {
+                pendingScrollTarget = currentPage > 1 ? currentPage : nil
+                pageSpacing = .seamless
+                readMode = .scroll
+                resetScrollZoom()
+                dismissedSliceHint = true
+                store.updateSettings {
+                    $0.readerMode = .scroll
+                    $0.pageSpacing = .seamless
+                }
+                loadWindow(around: currentPage)
+            } label: {
+                Text("连续滚动")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(AppTheme.accentForeground(barScheme))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(AppTheme.accent(barScheme)))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    dismissedSliceHint = true
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(AppTheme.textDim(barScheme))
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule().stroke(AppTheme.stroke(barScheme), lineWidth: 0.6))
+        )
+        .padding(.horizontal, 16)
+    }
 
     /// 单页 / 双页模式画布恒为纯黑，浅色主题下毛玻璃顶底栏与设置面板强制使用深色配色，避免黑底毛玻璃配深色字看不清
     private var barScheme: ColorScheme {
@@ -583,6 +750,14 @@ struct ReaderView: View {
                                 store.updateSettings { $0.imageScaleMode = mode }
                             }
                         }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    pillButton(autoStitchSlices ? "切片自动拼合：开" : "切片自动拼合：关", active: autoStitchSlices) {
+                        autoStitchSlices.toggle()
+                        spreadCache.removeAll()
+                        store.updateSettings { $0.autoStitchSlices = autoStitchSlices }
                     }
                 }
             }
@@ -932,21 +1107,101 @@ struct ReaderView: View {
         scrollBasePanX = 0
     }
 
-    private func advanceDoublePage(step: Int) {
-        if step > 0 {
-            let next = currentPage + step
-            if next <= totalPages {
-                currentPage = next
-                loadWindow(around: next)
+    private var hasDetectedThinSlices: Bool {
+        guard readMode != .scroll else { return false }
+        var thinCount = 0
+        for size in pagePixelSizes.values where size.width > 0 && (size.height / size.width) < 0.45 {
+            thinCount += 1
+            if thinCount >= 2 { return true }
+        }
+        if let curSize = pagePixelSizes[currentPage], curSize.width > 0, (curSize.height / curSize.width) < 0.45 {
+            return true
+        }
+        return false
+    }
+
+    private func isAttachableSlice(_ pageNum: Int, after basePage: Int) -> Bool {
+        guard autoStitchSlices,
+              let baseSize = pagePixelSizes[basePage],
+              let sliceSize = pagePixelSizes[pageNum],
+              baseSize.width > 0, baseSize.height > 0,
+              sliceSize.width > 0, sliceSize.height > 0 else { return false }
+        let baseRatio = baseSize.height / baseSize.width
+        let sliceRatio = sliceSize.height / sliceSize.width
+        let maxW = max(baseSize.width, sliceSize.width)
+        let widthDiff = abs(baseSize.width - sliceSize.width)
+        return baseRatio >= 0.87 && sliceRatio < 0.45 && widthDiff <= max(20, maxW * 0.08)
+    }
+
+    private func stitchedPageRun(startingAt startPage: Int) -> [Int] {
+        var run = [startPage]
+        guard autoStitchSlices,
+              let baseSize = pagePixelSizes[startPage],
+              baseSize.width > 0 else { return run }
+        var combinedRatio = baseSize.height / baseSize.width
+        var next = startPage + 1
+        while next <= totalPages, run.count < 3, isAttachableSlice(next, after: startPage) {
+            guard let nextSize = pagePixelSizes[next], nextSize.width > 0 else { break }
+            let nextRatio = nextSize.height / nextSize.width
+            guard combinedRatio + nextRatio <= 2.6 else { break }
+            run.append(next)
+            combinedRatio += nextRatio
+            next += 1
+        }
+        return run
+    }
+
+    private var displayGroups: [DisplayPageGroup] {
+        let count = max(1, totalPages)
+        guard autoStitchSlices, readMode != .scroll else {
+            return (1...count).map { DisplayPageGroup(pages: [$0]) }
+        }
+        var result: [DisplayPageGroup] = []
+        var p = 1
+        while p <= count {
+            let run = stitchedPageRun(startingAt: p)
+            result.append(DisplayPageGroup(pages: run))
+            p += run.count
+        }
+        return result
+    }
+
+    private func groupStartPage(for rawPage: Int, in groups: [DisplayPageGroup]) -> Int {
+        groups.first(where: { $0.pages.contains(rawPage) })?.id ?? rawPage
+    }
+
+    private func groupIndex(for rawPage: Int, in groups: [DisplayPageGroup]) -> Int {
+        groups.firstIndex(where: { $0.pages.contains(rawPage) }) ?? 0
+    }
+
+    private func stitchKey(for pages: [Int]) -> String {
+        "\(chapterGen)-\(pages.map(String.init).joined(separator: "+"))"
+    }
+
+    private func storeStitchedImage(_ img: UIImage, forKey key: String) {
+        if stitchedCache.count > 14 {
+            stitchedCache.removeAll()
+        }
+        stitchedCache[key] = img
+    }
+
+    private func advanceDoubleGroup(from idx: Int, delta: Int, groups: [DisplayPageGroup]) {
+        if delta > 0 {
+            let nextIdx = idx + delta
+            if nextIdx < groups.count {
+                let nextPage = groups[nextIdx].id
+                currentPage = nextPage
+                loadWindow(around: nextPage)
                 saveCurrentProgress()
             } else if chapterIndex + 1 < config.chapters.count {
                 Task { await openChapter(chapterIndex + 1, targetPage: 1) }
             }
         } else {
-            if currentPage > 1 {
-                let next = max(1, currentPage + step)
-                currentPage = next
-                loadWindow(around: next)
+            if idx > 0 {
+                let targetIdx = max(0, idx + delta)
+                let nextPage = groups[targetIdx].id
+                currentPage = nextPage
+                loadWindow(around: nextPage)
                 saveCurrentProgress()
             } else if chapterIndex > 0 {
                 Task { await openChapter(chapterIndex - 1, targetPage: Int.max) }
@@ -970,9 +1225,13 @@ struct ReaderView: View {
         localFiles = []
         loadedImages.removeAll()
         pageAspectRatios.removeAll()
+        pagePixelSizes.removeAll()
         failedPages.removeAll()
         inFlightPages.removeAll()
         spreadCache.removeAll()
+        stitchedCache.removeAll()
+        dismissedSliceHint = false
+        doublePageZoomed = false
         pendingScrollTarget = nil
         chapterError = nil
         isLoadingChapter = true
@@ -1014,7 +1273,8 @@ struct ReaderView: View {
     private func loadWindow(around center: Int) {
         guard totalPages > 0 else { return }
         let preload = max(1, store.settings.preloadPages)
-        let ahead = min(totalPages, center + preload + 1)
+        let minAhead = (readMode == .double ? 4 : 2)
+        let ahead = min(totalPages, center + max(preload + 1, minAhead))
         let behind = max(1, center - 2)
         for p in behind...ahead {
             loadPage(p, force: false)
@@ -1056,6 +1316,7 @@ struct ReaderView: View {
                 if let img {
                     if img.size.width > 0 {
                         pageAspectRatios[pageNum] = img.size.height / img.size.width
+                        pagePixelSizes[pageNum] = img.size
                     }
                     loadedImages[pageNum] = img
                     failedPages.remove(pageNum)
@@ -1092,6 +1353,7 @@ struct ReaderView: View {
                 if let ui {
                     if ui.size.width > 0 {
                         pageAspectRatios[pageNum] = ui.size.height / ui.size.width
+                        pagePixelSizes[pageNum] = ui.size
                     }
                     loadedImages[pageNum] = ui
                     failedPages.remove(pageNum)
