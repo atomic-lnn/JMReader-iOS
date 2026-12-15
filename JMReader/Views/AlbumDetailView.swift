@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct AlbumDetailView: View {
     @EnvironmentObject private var store: LocalStore
@@ -106,6 +107,12 @@ struct AlbumDetailView: View {
                                         Label(selectingChapters ? "完成选章" : "选章下载", systemImage: "checklist")
                                     }
                                 }
+
+                                Button {
+                                    copyAlbumId(detail.id)
+                                } label: {
+                                    Label("复制车号 JM\(detail.id)", systemImage: "doc.on.doc")
+                                }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.system(size: 16, weight: .semibold))
@@ -172,10 +179,28 @@ struct AlbumDetailView: View {
                                         .lineLimit(2)
                                 }
 
-                                Text("JM\(detail.id) · \(detail.chapters.count) 话" +
-                                     (detail.pageCount > 0 ? " · \(detail.pageCount) 页" : ""))
-                                    .font(.caption)
-                                    .foregroundColor(AppTheme.textDim(scheme))
+                                HStack(spacing: 6) {
+                                    Button {
+                                        copyAlbumId(detail.id)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text("JM\(detail.id)")
+                                                .font(.caption.monospacedDigit().weight(.medium))
+                                            Image(systemName: "doc.on.doc")
+                                                .font(.system(size: 10.5))
+                                        }
+                                        .foregroundColor(AppTheme.text(scheme))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(Capsule().fill(AppTheme.card(scheme)))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Text("· \(detail.chapters.count) 话" +
+                                         (detail.pageCount > 0 ? " · \(detail.pageCount) 页" : ""))
+                                        .font(.caption)
+                                        .foregroundColor(AppTheme.textDim(scheme))
+                                }
 
                                 Spacer(minLength: 4)
 
@@ -500,6 +525,12 @@ struct AlbumDetailView: View {
             errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private func copyAlbumId(_ id: String) {
+        UIPasteboard.general.string = id
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        showNotice("已复制车号 \(id)")
     }
 
     private func showNotice(_ text: String) {

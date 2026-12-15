@@ -142,6 +142,7 @@ struct ReaderView: View {
                     }
                     bottomBar
                 }
+                .environment(\.colorScheme, barScheme)
                 .transition(.opacity)
             }
         }
@@ -290,33 +291,37 @@ struct ReaderView: View {
     }
 
     private var singlePageReaderView: some View {
-        TabView(selection: $currentPage) {
-            ForEach(1...max(1, totalPages), id: \.self) { pageNum in
-                ZStack {
-                    Color.black
-                    if let img = loadedImages[pageNum] {
-                        ZoomablePageView(
-                            image: img,
-                            scaleMode: scaleMode,
-                            widthPercent: widthPercent,
-                            onSingleTap: toggleBars
-                        )
-                    } else if failedPages.contains(pageNum) {
-                        retryPlaceholder(pageNum)
-                    } else {
-                        ProgressView("第 \(pageNum) 页")
-                            .tint(.white)
-                            .foregroundColor(.white.opacity(0.75))
+        GeometryReader { geo in
+            TabView(selection: $currentPage) {
+                ForEach(1...max(1, totalPages), id: \.self) { pageNum in
+                    ZStack {
+                        Color.black
+                        if let img = loadedImages[pageNum] {
+                            ZoomablePageView(
+                                image: img,
+                                scaleMode: scaleMode,
+                                widthPercent: widthPercent,
+                                onSingleTap: toggleBars
+                            )
+                            .frame(width: geo.size.width, height: geo.size.height)
+                        } else if failedPages.contains(pageNum) {
+                            retryPlaceholder(pageNum)
+                        } else {
+                            ProgressView("第 \(pageNum) 页")
+                                .tint(.white)
+                                .foregroundColor(.white.opacity(0.75))
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .tag(pageNum)
+                    .onAppear {
+                        loadWindow(around: pageNum)
                     }
                 }
-                .ignoresSafeArea()
-                .tag(pageNum)
-                .onAppear {
-                    loadWindow(around: pageNum)
-                }
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
         .ignoresSafeArea()
         .onChange(of: currentPage) { page in
             loadWindow(around: page)
@@ -325,55 +330,67 @@ struct ReaderView: View {
     }
 
     private var doublePageReaderView: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack {
+                Color.black
 
-            if let curImg = loadedImages[currentPage] {
-                let currentIsSpread = ImageSizingHelper.isWideSpread(curImg)
-                let nextPageNum = currentPage + 1
-                let nextImg = (!currentIsSpread && nextPageNum <= totalPages) ? loadedImages[nextPageNum] : nil
-                let wantsSpread = nextImg.map { !ImageSizingHelper.isWideSpread($0) } ?? false
-                let spreadKey = "\(chapterGen)-\(currentPage)"
-                let displayImage = wantsSpread ? (spreadCache[spreadKey] ?? curImg) : curImg
+                if let curImg = loadedImages[currentPage] {
+                    let currentIsSpread = ImageSizingHelper.isWideSpread(curImg)
+                    let currentIsTall = curImg.size.width > 0 && (curImg.size.height / curImg.size.width) > 2.4
+                    let singleOnly = currentIsSpread || currentIsTall
+                    let nextPageNum = currentPage + 1
+                    let nextImg = (!singleOnly && nextPageNum <= totalPages) ? loadedImages[nextPageNum] : nil
+                    let wantsSpread = nextImg.map { img in
+                        let isTall = img.size.width > 0 && (img.size.height / img.size.width) > 2.4
+                        return !ImageSizingHelper.isWideSpread(img) && !isTall
+                    } ?? false
+                    let spreadKey = "\(chapterGen)-\(currentPage)"
+                    let displayImage = wantsSpread ? (spreadCache[spreadKey] ?? curImg) : curImg
 
-                ZoomablePageView(
-                    image: displayImage,
-                    scaleMode: scaleMode == .fitWidth ? .fitScreen : scaleMode,
-                    widthPercent: widthPercent,
-                    onSingleTap: toggleBars
-                )
-                .id("spread-\(chapterIndex)-\(currentPage)")
-                .ignoresSafeArea()
-                .task(id: wantsSpread ? spreadKey : "") {
-                    guard wantsSpread, spreadCache[spreadKey] == nil, let left = nextImg else { return }
-                    let right = curImg
-                    let composed = await Task.detached(priority: .userInitiated) { () -> UIImage in
-                        ImageSizingHelper.composeSpread(left: left, right: right)
-                    }.value
-                    guard spreadKey == "\(chapterGen)-\(currentPage)" else { return }
-                    spreadCache = [spreadKey: composed]
-                }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 44)
-                        .onEnded { val in
-                            let horizontal = abs(val.translation.width) > abs(val.translation.height) * 1.4
-                            guard horizontal else { return }
-                            if val.translation.width > 44 {
-                                advanceDoublePage(step: wantsSpread ? 2 : 1)
-                            } else if val.translation.width < -44 {
-                                let prevIsWide = loadedImages[currentPage - 1].map { ImageSizingHelper.isWideSpread($0) } ?? false
-                                advanceDoublePage(step: prevIsWide ? -1 : -2)
+                    ZoomablePageView(
+                        image: displayImage,
+                        scaleMode: scaleMode == .fitWidth ? .fitScreen : scaleMode,
+                        widthPercent: widthPercent,
+                        onSingleTap: toggleBars
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .id("spread-\(chapterIndex)-\(currentPage)")
+                    .task(id: wantsSpread ? spreadKey : "") {
+                        guard wantsSpread, spreadCache[spreadKey] == nil, let left = nextImg else { return }
+                        let right = curImg
+                        let composed = await Task.detached(priority: .userInitiated) { () -> UIImage in
+                            ImageSizingHelper.composeSpread(left: left, right: right)
+                        }.value
+                        guard spreadKey == "\(chapterGen)-\(currentPage)" else { return }
+                        spreadCache = [spreadKey: composed]
+                    }
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 44)
+                            .onEnded { val in
+                                let horizontal = abs(val.translation.width) > abs(val.translation.height) * 1.4
+                                guard horizontal else { return }
+                                if val.translation.width > 44 {
+                                    advanceDoublePage(step: wantsSpread ? 2 : 1)
+                                } else if val.translation.width < -44 {
+                                    let prevSingleOnly = loadedImages[currentPage - 1].map { img in
+                                        let isTall = img.size.width > 0 && (img.size.height / img.size.width) > 2.4
+                                        return ImageSizingHelper.isWideSpread(img) || isTall
+                                    } ?? false
+                                    advanceDoublePage(step: prevSingleOnly ? -1 : -2)
+                                }
                             }
-                        }
-                )
-            } else if failedPages.contains(currentPage) {
-                retryPlaceholder(currentPage)
-            } else {
-                ProgressView("第 \(currentPage) 页")
-                    .tint(.white)
-                    .foregroundColor(.white.opacity(0.75))
+                    )
+                } else if failedPages.contains(currentPage) {
+                    retryPlaceholder(currentPage)
+                } else {
+                    ProgressView("第 \(currentPage) 页")
+                        .tint(.white)
+                        .foregroundColor(.white.opacity(0.75))
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        .ignoresSafeArea()
         .onAppear {
             loadWindow(around: currentPage)
         }
@@ -468,6 +485,11 @@ struct ReaderView: View {
 
     // MARK: - 栞间风格毛玻璃顶底栏 + 画面面板 + 目录抽屉
 
+    /// 单页 / 双页模式画布恒为纯黑，浅色主题下毛玻璃顶底栏与设置面板强制使用深色配色，避免黑底毛玻璃配深色字看不清
+    private var barScheme: ColorScheme {
+        readMode == .scroll ? scheme : .dark
+    }
+
     private var topBar: some View {
         HStack(spacing: 12) {
             Button {
@@ -476,19 +498,19 @@ struct ReaderView: View {
             } label: {
                 Image(systemName: "arrow.left")
                     .font(.system(size: 17, weight: .medium))
-                    .foregroundColor(AppTheme.text(scheme))
+                    .foregroundColor(AppTheme.text(barScheme))
                     .frame(width: 34, height: 34)
             }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(config.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(AppTheme.text(scheme))
+                    .foregroundColor(AppTheme.text(barScheme))
                     .lineLimit(1)
                 if chapterIndex < config.chapters.count {
                     Text(config.chapters[chapterIndex].title)
                         .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                        .foregroundColor(AppTheme.textDim(barScheme))
                         .lineLimit(1)
                 }
             }
@@ -510,7 +532,7 @@ struct ReaderView: View {
                 } label: {
                     Image(systemName: bookmarked ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(bookmarked ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
+                        .foregroundColor(bookmarked ? AppTheme.starAccent(barScheme) : AppTheme.text(barScheme))
                         .frame(width: 34, height: 34)
                 }
             }
@@ -521,7 +543,7 @@ struct ReaderView: View {
         .overlay(
             Rectangle()
                 .frame(height: 0.5)
-                .foregroundColor(AppTheme.stroke(scheme)),
+                .foregroundColor(AppTheme.stroke(barScheme)),
             alignment: .bottom
         )
     }
@@ -531,7 +553,7 @@ struct ReaderView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("阅读模式")
                     .font(.caption)
-                    .foregroundColor(AppTheme.textDim(scheme))
+                    .foregroundColor(AppTheme.textDim(barScheme))
                 HStack(spacing: 8) {
                     ForEach(ReaderMode.allCases) { mode in
                         pillButton(mode.title, active: readMode == mode) {
@@ -549,7 +571,7 @@ struct ReaderView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("图片大小适配")
                         .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                        .foregroundColor(AppTheme.textDim(barScheme))
                     HStack(spacing: 6) {
                         ForEach(ImageScaleMode.allCases) { mode in
                             pillButton(mode.title, active: scaleMode == mode) {
@@ -565,7 +587,7 @@ struct ReaderView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("页间留白（条漫推荐无缝）")
                         .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                        .foregroundColor(AppTheme.textDim(barScheme))
                     HStack(spacing: 8) {
                         ForEach(PageSpacingMode.allCases) { sp in
                             pillButton(sp.title, active: pageSpacing == sp) {
@@ -581,11 +603,11 @@ struct ReaderView: View {
                 HStack {
                     Text("画面宽度占比")
                         .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                        .foregroundColor(AppTheme.textDim(barScheme))
                     Spacer()
                     Text("\(widthPercent)%")
                         .font(.caption.monospacedDigit())
-                        .foregroundColor(AppTheme.text(scheme))
+                        .foregroundColor(AppTheme.text(barScheme))
                 }
                 Slider(
                     value: Binding(
@@ -603,7 +625,7 @@ struct ReaderView: View {
                     in: 60...100,
                     step: 5
                 )
-                .tint(AppTheme.accent(scheme))
+                .tint(AppTheme.accent(barScheme))
             }
 
             HStack(spacing: 8) {
@@ -622,7 +644,7 @@ struct ReaderView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("图床分流（切线即刻重试）")
                         .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                        .foregroundColor(AppTheme.textDim(barScheme))
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(availableImageDomains.enumerated()), id: \.element) { idx, domain in
@@ -643,12 +665,12 @@ struct ReaderView: View {
                                 } label: {
                                     Text("线路 \(idx + 1)")
                                         .font(.caption.weight(active ? .semibold : .regular))
-                                        .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
+                                        .foregroundColor(active ? AppTheme.accentForeground(barScheme) : AppTheme.text(barScheme))
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
                                         .background(
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                                                .fill(active ? AppTheme.accent(barScheme) : AppTheme.card(barScheme))
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -664,7 +686,7 @@ struct ReaderView: View {
         .overlay(
             Rectangle()
                 .frame(height: 0.5)
-                .foregroundColor(AppTheme.stroke(scheme)),
+                .foregroundColor(AppTheme.stroke(barScheme)),
             alignment: .top
         )
     }
@@ -673,7 +695,7 @@ struct ReaderView: View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(active ? .semibold : .regular))
-                .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
+                .foregroundColor(active ? AppTheme.accentForeground(barScheme) : AppTheme.text(barScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
@@ -681,7 +703,7 @@ struct ReaderView: View {
                 .padding(.horizontal, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                        .fill(active ? AppTheme.accent(barScheme) : AppTheme.card(barScheme))
                 )
         }
         .buttonStyle(.plain)
@@ -698,14 +720,14 @@ struct ReaderView: View {
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.subheadline.weight(.medium))
-                        .foregroundColor(chapterIndex > 0 ? AppTheme.text(scheme) : AppTheme.textDim(scheme).opacity(0.4))
+                        .foregroundColor(chapterIndex > 0 ? AppTheme.text(barScheme) : AppTheme.textDim(barScheme).opacity(0.4))
                         .frame(width: 28, height: 28)
                 }
                 .disabled(chapterIndex <= 0)
 
                 Text("\(currentPage)")
                     .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundColor(AppTheme.text(scheme))
+                    .foregroundColor(AppTheme.text(barScheme))
 
                 if totalPages > 1 {
                     Slider(
@@ -723,14 +745,14 @@ struct ReaderView: View {
                         in: 1...Double(max(1, totalPages)),
                         step: 1
                     )
-                    .tint(AppTheme.accent(scheme))
+                    .tint(AppTheme.accent(barScheme))
                 } else {
                     Spacer()
                 }
 
                 Text("\(totalPages)")
                     .font(.caption.monospacedDigit())
-                    .foregroundColor(AppTheme.textDim(scheme))
+                    .foregroundColor(AppTheme.textDim(barScheme))
 
                 Button {
                     if chapterIndex + 1 < config.chapters.count {
@@ -739,7 +761,7 @@ struct ReaderView: View {
                 } label: {
                     Image(systemName: "chevron.right")
                         .font(.subheadline.weight(.medium))
-                        .foregroundColor(chapterIndex + 1 < config.chapters.count ? AppTheme.text(scheme) : AppTheme.textDim(scheme).opacity(0.4))
+                        .foregroundColor(chapterIndex + 1 < config.chapters.count ? AppTheme.text(barScheme) : AppTheme.textDim(barScheme).opacity(0.4))
                         .frame(width: 28, height: 28)
                 }
                 .disabled(chapterIndex + 1 >= config.chapters.count)
@@ -756,7 +778,7 @@ struct ReaderView: View {
                 } label: {
                     Label("设置", systemImage: "slider.horizontal.3")
                         .font(.subheadline.weight(showDisplayPanel ? .semibold : .regular))
-                        .foregroundColor(AppTheme.text(scheme))
+                        .foregroundColor(AppTheme.text(barScheme))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
@@ -768,7 +790,7 @@ struct ReaderView: View {
                 } label: {
                     Label("目录", systemImage: "list.bullet")
                         .font(.subheadline)
-                        .foregroundColor(AppTheme.text(scheme))
+                        .foregroundColor(AppTheme.text(barScheme))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
@@ -781,7 +803,7 @@ struct ReaderView: View {
         .overlay(
             Rectangle()
                 .frame(height: 0.5)
-                .foregroundColor(AppTheme.stroke(scheme)),
+                .foregroundColor(AppTheme.stroke(barScheme)),
             alignment: .top
         )
     }

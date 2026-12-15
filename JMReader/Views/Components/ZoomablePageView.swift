@@ -48,6 +48,7 @@ enum ImageSizingHelper {
         let maxEdge: CGFloat = 4096
         let ratio = min(1.0, maxEdge / max(totalSize.width, totalSize.height))
         let drawSize = CGSize(width: floor(totalSize.width * ratio), height: floor(totalSize.height * ratio))
+        guard drawSize.width > 0, drawSize.height > 0 else { return right }
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
@@ -82,6 +83,10 @@ struct ZoomablePageView: UIViewRepresentable {
         view.onSingleTap = onSingleTap
         view.configure(image: image, scaleMode: scaleMode, widthPercent: widthPercent)
         return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ZoomScrollContainer, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 
     func updateUIView(_ uiView: ZoomScrollContainer, context: Context) {
@@ -121,6 +126,8 @@ final class ZoomScrollContainer: UIScrollView {
         backgroundColor = .black
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false
+        alwaysBounceVertical = false
+        alwaysBounceHorizontal = false
         bouncesZoom = true
         decelerationRate = .fast
         minimumZoomScale = 1.0
@@ -176,8 +183,11 @@ final class ZoomScrollContainer: UIScrollView {
               img.size.width > 0,
               img.size.height > 0 else { return }
 
-        if resetZoom && zoomScale != 1.0 {
-            setZoomScale(1.0, animated: false)
+        if resetZoom {
+            if zoomScale != 1.0 {
+                setZoomScale(1.0, animated: false)
+            }
+            imageView.transform = .identity
         }
 
         let vw = bounds.width
@@ -202,6 +212,8 @@ final class ZoomScrollContainer: UIScrollView {
             fittedSize = CGSize(width: iw * scale, height: ih * scale)
         }
 
+        contentInset = .zero
+        imageView.bounds = CGRect(origin: .zero, size: fittedSize)
         imageView.frame = CGRect(origin: .zero, size: fittedSize)
         contentSize = fittedSize
         centerContent()
@@ -217,9 +229,15 @@ final class ZoomScrollContainer: UIScrollView {
     }
 
     func centerContent() {
-        let offsetX = max((bounds.width - contentSize.width) * 0.5, 0)
-        let offsetY = max((bounds.height - contentSize.height) * 0.5, 0)
-        contentInset = UIEdgeInsets(top: offsetY, left: offsetX, bottom: offsetY, right: offsetX)
+        let vw = bounds.width
+        let vh = bounds.height
+        guard vw > 0, vh > 0 else { return }
+        var frame = imageView.frame
+        frame.origin.x = frame.size.width < vw ? (vw - frame.size.width) * 0.5 : 0
+        frame.origin.y = frame.size.height < vh ? (vh - frame.size.height) * 0.5 : 0
+        if imageView.frame.origin != frame.origin {
+            imageView.frame = frame
+        }
     }
 
     @objc private func handleSingleTap() {
