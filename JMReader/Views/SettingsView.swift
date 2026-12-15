@@ -313,7 +313,7 @@ struct SettingsView: View {
         guard !isCheckingUpdate else { return }
         isCheckingUpdate = true
         defer { isCheckingUpdate = false }
-        guard let url = URL(string: "https://api.github.com/repos/jixintian333-bot/jmmmm/releases/latest") else {
+        guard let url = URL(string: "https://api.github.com/repos/jixintian333-bot/JMReader-iOS/releases/latest") else {
             return
         }
         var req = URLRequest(url: url)
