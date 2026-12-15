@@ -150,26 +150,52 @@ struct MainTabView: View {
     @Binding var clipboardCode: String?
 
     @State private var selectedTab: AppTab = .home
+    @State private var visitedTabs: Set<AppTab> = [.home]
     @State private var pendingSearchRequest: SearchRequest? = nil
-    @State private var hideFloatingDock = false
+    @State private var hideLibraryDock = false
+    @State private var hideHomeDock = false
+    @State private var hideSearchDock = false
     @State private var quickJumpAlbum: IdentifiableAlbumID?
+
+    private var hideFloatingDock: Bool {
+        switch selectedTab {
+        case .library: return hideLibraryDock
+        case .home: return hideHomeDock
+        case .search: return hideSearchDock
+        case .settings: return false
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Group {
-                switch selectedTab {
-                case .library:
-                    LibraryView(onTagSearch: jumpToSearch, hideDock: $hideFloatingDock)
-                case .home:
-                    HomeView(onTagSearch: jumpToSearch, hideDock: $hideFloatingDock)
-                case .settings:
+            ZStack {
+                if visitedTabs.contains(.library) {
+                    LibraryView(onTagSearch: jumpToSearch, hideDock: $hideLibraryDock)
+                        .opacity(selectedTab == .library ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .library)
+                        .zIndex(selectedTab == .library ? 1 : 0)
+                }
+                if visitedTabs.contains(.home) {
+                    HomeView(onTagSearch: jumpToSearch, hideDock: $hideHomeDock)
+                        .opacity(selectedTab == .home ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .home)
+                        .zIndex(selectedTab == .home ? 1 : 0)
+                }
+                if visitedTabs.contains(.settings) {
                     SettingsView()
-                case .search:
+                        .opacity(selectedTab == .settings ? 1 : 0)
+                        .allowsHitTesting(selectedTab == .settings)
+                        .zIndex(selectedTab == .settings ? 1 : 0)
+                }
+                if visitedTabs.contains(.search) {
                     SearchView(
                         externalRequest: $pendingSearchRequest,
                         onTagSearch: jumpToSearch,
-                        hideDock: $hideFloatingDock
+                        hideDock: $hideSearchDock
                     )
+                    .opacity(selectedTab == .search ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .search)
+                    .zIndex(selectedTab == .search ? 1 : 0)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -230,6 +256,7 @@ struct MainTabView: View {
 
                         // 右侧独立圆形毛玻璃搜索按钮
                         Button {
+                            visitedTabs.insert(.search)
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 selectedTab = .search
                             }
@@ -268,19 +295,15 @@ struct MainTabView: View {
         }
         .tint(AppTheme.accent(scheme))
         .sheet(item: $quickJumpAlbum) { item in
-            NavigationStack {
-                AlbumDetailView(albumId: item.id, onTagSearch: { req in
-                    quickJumpAlbum = nil
-                    jumpToSearch(req)
-                })
+            QuickJumpAlbumSheet(albumId: item.id)
                 .environmentObject(store)
-            }
         }
     }
 
     private func dockTabButton(tab: AppTab, title: String, icon: String, activeIcon: String) -> some View {
         let active = (selectedTab == tab)
         return Button {
+            visitedTabs.insert(tab)
             withAnimation(.easeInOut(duration: 0.18)) {
                 selectedTab = tab
             }
@@ -305,8 +328,34 @@ struct MainTabView: View {
     }
 
     private func jumpToSearch(_ req: SearchRequest) {
+        visitedTabs.insert(.search)
         pendingSearchRequest = req
-        hideFloatingDock = false
         selectedTab = .search
+    }
+}
+
+private struct QuickJumpAlbumSheet: View {
+    @EnvironmentObject private var store: LocalStore
+    let albumId: String
+    @State private var navPath: [SearchRoute] = []
+
+    var body: some View {
+        NavigationStack(path: $navPath) {
+            AlbumDetailView(albumId: albumId) { req in
+                navPath.append(.search(req))
+            }
+            .navigationDestination(for: SearchRoute.self) { route in
+                switch route {
+                case .album(let aid):
+                    AlbumDetailView(albumId: aid) { req in
+                        navPath.append(.search(req))
+                    }
+                case .search(let req):
+                    ScopedSearchView(request: req) { aid in
+                        navPath.append(.album(aid))
+                    }
+                }
+            }
+        }
     }
 }

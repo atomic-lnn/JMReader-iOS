@@ -92,6 +92,25 @@ struct AlbumDetailView: View {
                                     Label(isFav ? "移出书架" : "加入书架", systemImage: isFav ? "star.slash" : "star")
                                 }
 
+                                ForEach(detail.authors, id: \.self) { author in
+                                    let authorFav = store.isFavoriteAuthor(author)
+                                    Button {
+                                        onTagSearch(SearchRequest(keyword: author, scope: .author))
+                                    } label: {
+                                        Label("搜索同作者：\(author)", systemImage: "person.text.rectangle")
+                                    }
+                                    Button {
+                                        let on = store.toggleFavoriteAuthor(author, sampleAlbumId: detail.id)
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        showNotice(on ? "已收藏作者「\(author)」" : "已取消收藏作者「\(author)」")
+                                    } label: {
+                                        Label(
+                                            authorFav ? "取消收藏作者：\(author)" : "收藏作者：\(author)",
+                                            systemImage: authorFav ? "star.slash" : "star"
+                                        )
+                                    }
+                                }
+
                                 Button {
                                     store.startDownload(album: detail)
                                     showNotice("已加入离线下载队列")
@@ -255,16 +274,41 @@ struct AlbumDetailView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(detail.authors, id: \.self) { author in
-                                        Button("@\(author)") {
-                                            onTagSearch(SearchRequest(keyword: author, scope: .author))
+                                        let authorFav = store.isFavoriteAuthor(author)
+                                        HStack(spacing: 0) {
+                                            Button {
+                                                onTagSearch(SearchRequest(keyword: author, scope: .author))
+                                            } label: {
+                                                Text("@\(author)")
+                                                    .font(.caption.weight(.semibold))
+                                                    .padding(.leading, 11)
+                                                    .padding(.trailing, 5)
+                                                    .padding(.vertical, 6)
+                                            }
+                                            .buttonStyle(.plain)
+
+                                            Button {
+                                                let on = store.toggleFavoriteAuthor(author, sampleAlbumId: detail.id)
+                                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                                showNotice(on ? "已收藏作者「\(author)」" : "已取消收藏作者「\(author)」")
+                                            } label: {
+                                                Image(systemName: authorFav ? "star.fill" : "star")
+                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .foregroundColor(
+                                                        authorFav
+                                                            ? AppTheme.starAccent(scheme)
+                                                            : AppTheme.accentForeground(scheme).opacity(0.85)
+                                                    )
+                                                    .padding(.leading, 4)
+                                                    .padding(.trailing, 10)
+                                                    .padding(.vertical, 6)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel(authorFav ? "取消收藏作者 \(author)" : "收藏作者 \(author)")
                                         }
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(Capsule().fill(AppTheme.accent(scheme)))
                                         .foregroundColor(AppTheme.accentForeground(scheme))
+                                        .background(Capsule().fill(AppTheme.accent(scheme)))
                                         .contentShape(Capsule())
-                                        .buttonStyle(.plain)
                                     }
                                     ForEach(detail.tags, id: \.self) { tag in
                                         Button("#\(tag)") {
@@ -517,10 +561,18 @@ struct AlbumDetailView: View {
     }
 
     private func load(forceRefresh: Bool = false) async {
+        if !forceRefresh, detail?.id == albumId {
+            isLoading = false
+            return
+        }
         isLoading = true
         errorMessage = nil
         do {
             detail = try await store.api.album(id: albumId, forceRefresh: forceRefresh)
+        } catch is CancellationError {
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }

@@ -222,7 +222,7 @@ struct SettingsView: View {
                 } header: {
                     Text("备份与跨端同步")
                 } footer: {
-                    Text("与电脑版 JMReader 备份格式互通，可互相导入收藏与阅读进度。")
+                    Text("与电脑版、Android 版 JMReader 备份格式互通，可互相导入作品收藏、收藏作者与阅读进度。")
                 }
                 .listRowBackground(Rectangle().fill(.ultraThinMaterial))
 
@@ -286,7 +286,8 @@ struct SettingsView: View {
                     do {
                         let data = try Data(contentsOf: url)
                         let stats = try store.importBackupData(data)
-                        alertMessage = "导入成功：\(stats.favorites) 条收藏 · \(stats.history) 条历史"
+                        let authorPart = stats.favoriteAuthors > 0 ? " · \(stats.favoriteAuthors) 位作者" : ""
+                        alertMessage = "导入成功：\(stats.favorites) 条收藏\(authorPart) · \(stats.history) 条历史"
                     } catch {
                         alertMessage = "导入失败：\(error.localizedDescription)"
                     }
@@ -313,7 +314,7 @@ struct SettingsView: View {
         guard !isCheckingUpdate else { return }
         isCheckingUpdate = true
         defer { isCheckingUpdate = false }
-        guard let url = URL(string: "https://api.github.com/repos/jixintian333-bot/JMReader-iOS/releases/latest") else {
+        guard let url = URL(string: "https://api.github.com/repos/atomic-lnn/JMReader-iOS/releases/latest") else {
             return
         }
         var req = URLRequest(url: url)

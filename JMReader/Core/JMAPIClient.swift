@@ -332,6 +332,7 @@ actor JMAPIClient {
         var lastError: Error = JMAPIError.allDomainsFailed("无可用域名")
 
         for domain in domains {
+            try Task.checkCancellation()
             do {
                 let ts = Int(Date().timeIntervalSince1970)
                 let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts, secret: secret)
@@ -374,6 +375,10 @@ actor JMAPIClient {
                     return dict
                 }
                 return ["content": obj]
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw CancellationError()
             } catch {
                 lastError = error
                 continue
@@ -391,6 +396,7 @@ actor JMAPIClient {
         var lastError: Error = JMAPIError.allDomainsFailed("无可用域名")
 
         for domain in domains {
+            try Task.checkCancellation()
             do {
                 let ts = Int(Date().timeIntervalSince1970)
                 let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts, secret: secret)
@@ -412,6 +418,10 @@ actor JMAPIClient {
                 }
                 preferredAPIDomain = domain
                 return String(data: data, encoding: .utf8) ?? ""
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw CancellationError()
             } catch {
                 lastError = error
             }
@@ -608,6 +618,49 @@ actor JMAPIClient {
             return SearchResponse(items: [], total: 0, page: 1, keyword: "", order: order)
         }
 
+        let response = try await searchWithScope(
+            trimmed: trimmed,
+            page: page,
+            order: order,
+            scope: scope,
+            timeRange: timeRange,
+            localFavoriteIds: localFavoriteIds
+        )
+        if response.items.isEmpty && page == 1 && scope == .author {
+            try Task.checkCancellation()
+            do {
+                let fallback = try await searchWithScope(
+                    trimmed: trimmed,
+                    page: page,
+                    order: order,
+                    scope: .all,
+                    timeRange: timeRange,
+                    localFavoriteIds: localFavoriteIds
+                )
+                if !fallback.items.isEmpty {
+                    var result = fallback
+                    result.effectiveScope = .all
+                    return result
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw CancellationError()
+            } catch {
+                // 回退综合搜索失败时保留原始空结果
+            }
+        }
+        return response
+    }
+
+    private func searchWithScope(
+        trimmed: String,
+        page: Int,
+        order: SearchOrder,
+        scope: SearchScope,
+        timeRange: SearchTimeRange,
+        localFavoriteIds: Set<String>
+    ) async throws -> SearchResponse {
         let serverOrder = order.serverOrder
         let variants = ChineseTextHelper.searchVariants(for: trimmed)
 
@@ -650,6 +703,8 @@ actor JMAPIClient {
             }
             return collected.sorted { $0.0 < $1.0 }
         }
+
+        try Task.checkCancellation()
 
         guard !results.isEmpty else {
             // 全部变体均失败时，用原词重跑一次以抛出明确错误信息
@@ -756,7 +811,7 @@ actor JMAPIClient {
             throw JMAPIError.missingData("找不到本子 \(aid)，可能不存在或仅登录可见")
         }
 
-        let authors = Self.asStringArray(data["author"])
+        let authors = Self.asAuthorList(data["author"])
         let tags = Self.asStringArray(data["tags"])
         let desc = Self.asString(data["description"])
         let pageCount = Self.asInt(data["total_photos"])
@@ -913,6 +968,10 @@ actor JMAPIClient {
                     } else if let http = resp as? HTTPURLResponse {
                         lastError = JMAPIError.badHTTPStatus(http.statusCode)
                     }
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let urlErr as URLError where urlErr.code == .cancelled {
+                    throw CancellationError()
                 } catch {
                     lastError = error
                 }
@@ -989,6 +1048,10 @@ actor JMAPIClient {
                 } else if let http = resp as? HTTPURLResponse {
                     lastError = JMAPIError.badHTTPStatus(http.statusCode)
                 }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw CancellationError()
             } catch {
                 lastError = error
             }
@@ -1039,6 +1102,24 @@ actor JMAPIClient {
             return ["1", "true", "yes", "on"].contains(s.trimmingCharacters(in: .whitespaces).lowercased())
         }
         return false
+    }
+
+    private static func asAuthorList(_ value: Any?) -> [String] {
+        if let arr = value as? [String] {
+            return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        if let arr = value as? [Any] {
+            return arr.map { asString($0).trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        if let s = value as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return [] }
+            return trimmed
+                .components(separatedBy: CharacterSet(charactersIn: ",，、"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        return []
     }
 
     private static func asStringArray(_ value: Any?) -> [String] {

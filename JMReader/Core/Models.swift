@@ -186,7 +186,7 @@ enum SearchTimeRange: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-struct SearchRequest: Equatable {
+struct SearchRequest: Identifiable, Hashable {
     let id = UUID()
     let keyword: String
     let scope: SearchScope
@@ -287,6 +287,7 @@ struct SearchResponse {
     let page: Int
     let keyword: String
     let order: SearchOrder
+    var effectiveScope: SearchScope? = nil
 }
 
 struct ChapterItem: Identifiable, Hashable, Codable {
@@ -333,6 +334,26 @@ struct FavoriteItem: Identifiable, Codable, Hashable {
     var title: String
     var authors: [String]
     var added: Double
+}
+
+struct FavoriteAuthorItem: Identifiable, Codable, Hashable {
+    var id: String { name }
+    let name: String
+    var sampleAlbumId: String
+    var added: Double
+
+    init(name: String, sampleAlbumId: String = "", added: Double) {
+        self.name = name
+        self.sampleAlbumId = sampleAlbumId
+        self.added = added
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        sampleAlbumId = try c.decodeIfPresent(String.self, forKey: .sampleAlbumId) ?? ""
+        added = try c.decodeIfPresent(Double.self, forKey: .added) ?? 0
+    }
 }
 
 struct DownloadedChapter: Identifiable, Codable, Hashable {
@@ -437,6 +458,7 @@ struct AppSettings: Codable, Equatable {
 struct PersistedState: Codable {
     var settings: AppSettings = AppSettings()
     var favorites: [String: FavoriteItem] = [:]
+    var favoriteAuthors: [String: FavoriteAuthorItem] = [:]
     var history: [String: ReadingProgress] = [:]
     var searches: [String] = []
     var downloads: [String: DownloadedAlbum] = [:]
@@ -450,6 +472,7 @@ struct PersistedState: Codable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         favorites = try c.decodeIfPresent([String: FavoriteItem].self, forKey: .favorites) ?? [:]
+        favoriteAuthors = try c.decodeIfPresent([String: FavoriteAuthorItem].self, forKey: .favoriteAuthors) ?? [:]
         history = try c.decodeIfPresent([String: ReadingProgress].self, forKey: .history) ?? [:]
         searches = try c.decodeIfPresent([String].self, forKey: .searches) ?? []
         downloads = try c.decodeIfPresent([String: DownloadedAlbum].self, forKey: .downloads) ?? [:]

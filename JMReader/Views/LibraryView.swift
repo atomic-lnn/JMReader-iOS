@@ -16,9 +16,15 @@ private struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
+private enum LibraryRoute: Hashable {
+    case album(String)
+    case search(SearchRequest)
+}
+
 struct LibraryView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case favorites = "收藏"
+        case authors = "作者"
         case history = "历史"
         case offline = "离线"
         case downloads = "下载"
@@ -32,8 +38,9 @@ struct LibraryView: View {
     let onTagSearch: (SearchRequest) -> Void
     @Binding var hideDock: Bool
 
-    @State private var navPath: [String] = []
+    @State private var navPath: [LibraryRoute] = []
     @State private var selectedTab: Tab = .favorites
+    @State private var visitedTabs: Set<Tab> = [.favorites]
     @State private var filterText = ""
     @State private var showingFilterBar = false
     @State private var readerLaunch: ReaderLaunchConfig?
@@ -98,19 +105,23 @@ struct LibraryView: View {
                     }
 
                     // 栞间式轻盈胶囊分段
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         ForEach(Tab.allCases) { tab in
                             let active = (selectedTab == tab)
                             Button {
+                                visitedTabs.insert(tab)
                                 withAnimation(.easeInOut(duration: 0.18)) {
                                     selectedTab = tab
                                 }
                             } label: {
                                 Text(tabLabel(tab))
-                                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                    .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
                                     .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
+                                    .padding(.horizontal, 2)
                                     .background {
                                         if active {
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -127,16 +138,44 @@ struct LibraryView: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
 
-                    switch selectedTab {
-                    case .favorites:
-                        favoritesContent
-                    case .history:
-                        historyContent
-                    case .offline:
-                        offlineContent
-                    case .downloads:
-                        downloadsContent
+                    ZStack {
+                        if visitedTabs.contains(.favorites) {
+                            favoritesContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(selectedTab == .favorites ? 1 : 0)
+                                .allowsHitTesting(selectedTab == .favorites)
+                                .zIndex(selectedTab == .favorites ? 1 : 0)
+                        }
+                        if visitedTabs.contains(.authors) {
+                            authorsContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(selectedTab == .authors ? 1 : 0)
+                                .allowsHitTesting(selectedTab == .authors)
+                                .zIndex(selectedTab == .authors ? 1 : 0)
+                        }
+                        if visitedTabs.contains(.history) {
+                            historyContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(selectedTab == .history ? 1 : 0)
+                                .allowsHitTesting(selectedTab == .history)
+                                .zIndex(selectedTab == .history ? 1 : 0)
+                        }
+                        if visitedTabs.contains(.offline) {
+                            offlineContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(selectedTab == .offline ? 1 : 0)
+                                .allowsHitTesting(selectedTab == .offline)
+                                .zIndex(selectedTab == .offline ? 1 : 0)
+                        }
+                        if visitedTabs.contains(.downloads) {
+                            downloadsContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(selectedTab == .downloads ? 1 : 0)
+                                .allowsHitTesting(selectedTab == .downloads)
+                                .zIndex(selectedTab == .downloads ? 1 : 0)
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -145,8 +184,17 @@ struct LibraryView: View {
                     hideDock = !path.isEmpty
                 }
             }
-            .navigationDestination(for: String.self) { aid in
-                AlbumDetailView(albumId: aid, onTagSearch: onTagSearch)
+            .navigationDestination(for: LibraryRoute.self) { route in
+                switch route {
+                case .album(let aid):
+                    AlbumDetailView(albumId: aid) { req in
+                        navPath.append(.search(req))
+                    }
+                case .search(let req):
+                    ScopedSearchView(request: req) { aid in
+                        navPath.append(.album(aid))
+                    }
+                }
             }
             .fullScreenCover(item: $readerLaunch) { cfg in
                 ReaderView(config: cfg)
@@ -177,6 +225,8 @@ struct LibraryView: View {
         switch tab {
         case .favorites:
             return store.favorites.isEmpty ? "收藏" : "收藏 \(store.favorites.count)"
+        case .authors:
+            return store.favoriteAuthors.isEmpty ? "作者" : "作者 \(store.favoriteAuthors.count)"
         case .history:
             return "历史"
         case .offline:
@@ -206,7 +256,7 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         // 栞间标志性「最近在读」置顶大卡片
                         if let recent, needle.isEmpty {
-                            NavigationLink(value: recent.id) {
+                            NavigationLink(value: LibraryRoute.album(recent.id)) {
                                 HStack(alignment: .top, spacing: 14) {
                                     CoverImageView(albumId: recent.id)
                                         .frame(width: 98, height: 132)
@@ -274,7 +324,7 @@ struct LibraryView: View {
                                             return fav.authors.first ?? "未开始"
                                         }()
 
-                                        NavigationLink(value: fav.id) {
+                                        NavigationLink(value: LibraryRoute.album(fav.id)) {
                                             AlbumCardView(
                                                 albumId: fav.id,
                                                 title: fav.title,
@@ -286,6 +336,81 @@ struct LibraryView: View {
                                     }
                                 }
                             }
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 4)
+                    .padding(.bottom, 96)
+                }
+            }
+        }
+    }
+
+    // MARK: - Favorite Authors
+
+    private var authorsContent: some View {
+        let rows = store.favoriteAuthors.filter { item in
+            needle.isEmpty || ChineseTextHelper.matches(item.name, query: needle)
+        }
+        return Group {
+            if rows.isEmpty {
+                emptyView(
+                    icon: "person.crop.circle",
+                    title: needle.isEmpty ? "还没有收藏作者" : "没有匹配的收藏作者",
+                    hint: "在作品详情页或作者搜索页点击星标即可收藏喜欢的作者"
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(rows) { author in
+                            HStack(spacing: 12) {
+                                NavigationLink(value: LibraryRoute.search(SearchRequest(keyword: author.name, scope: .author))) {
+                                    HStack(spacing: 12) {
+                                        if !author.sampleAlbumId.isEmpty {
+                                            CoverImageView(albumId: author.sampleAlbumId)
+                                                .frame(width: 52, height: 68)
+                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        } else {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(AppTheme.card(scheme))
+                                                .frame(width: 52, height: 68)
+                                                .overlay(
+                                                    Image(systemName: "person.fill")
+                                                        .font(.system(size: 20))
+                                                        .foregroundColor(AppTheme.textDim(scheme))
+                                                )
+                                        }
+
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            Text(author.name)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundColor(AppTheme.text(scheme))
+                                                .lineLimit(2)
+                                            Text("点击查看该作者全部作品")
+                                                .font(.caption)
+                                                .foregroundColor(AppTheme.textDim(scheme))
+                                        }
+                                        Spacer(minLength: 4)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    store.removeFavoriteAuthor(author.name)
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                } label: {
+                                    Image(systemName: "star.fill")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(AppTheme.starAccent(scheme))
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("取消收藏作者 \(author.name)")
+                            }
+                            .padding(10)
+                            .glassCard(scheme, cornerRadius: 14)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -311,7 +436,7 @@ struct LibraryView: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         ForEach(rows) { entry in
-                            NavigationLink(value: entry.id) {
+                            NavigationLink(value: LibraryRoute.album(entry.id)) {
                                 HStack(spacing: 12) {
                                     CoverImageView(albumId: entry.id)
                                         .frame(width: 60, height: 80)

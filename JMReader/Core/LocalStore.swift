@@ -5,6 +5,7 @@ import SwiftUI
 final class LocalStore: ObservableObject {
     @Published var settings: AppSettings = AppSettings()
     @Published var favorites: [FavoriteItem] = []
+    @Published var favoriteAuthors: [FavoriteAuthorItem] = []
     @Published var history: [ReadingProgress] = []
     @Published var searches: [String] = []
     @Published var downloadedAlbums: [DownloadedAlbum] = []
@@ -64,6 +65,7 @@ final class LocalStore: ObservableObject {
     private func syncPublished() {
         settings = state.settings
         favorites = state.favorites.values.sorted { $0.added > $1.added }
+        favoriteAuthors = state.favoriteAuthors.values.sorted { $0.added > $1.added }
         history = state.history.values.sorted { $0.updated > $1.updated }
         searches = state.searches
         downloadedAlbums = state.downloads.values.sorted { $0.updatedAt > $1.updatedAt }
@@ -133,6 +135,44 @@ final class LocalStore: ObservableObject {
             syncPublished()
             save()
             return true
+        }
+    }
+
+    // MARK: - Favorite Authors
+
+    func isFavoriteAuthor(_ name: String) -> Bool {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return false }
+        return state.favoriteAuthors[key] != nil
+    }
+
+    @discardableResult
+    func toggleFavoriteAuthor(_ name: String, sampleAlbumId: String = "") -> Bool {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return false }
+        if state.favoriteAuthors[key] != nil {
+            state.favoriteAuthors.removeValue(forKey: key)
+            syncPublished()
+            save()
+            return false
+        } else {
+            state.favoriteAuthors[key] = FavoriteAuthorItem(
+                name: key,
+                sampleAlbumId: sampleAlbumId.trimmingCharacters(in: .whitespacesAndNewlines),
+                added: Date().timeIntervalSince1970
+            )
+            syncPublished()
+            save()
+            return true
+        }
+    }
+
+    func removeFavoriteAuthor(_ name: String) {
+        let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        if state.favoriteAuthors.removeValue(forKey: key) != nil {
+            syncPublished()
+            save()
         }
     }
 
@@ -713,10 +753,19 @@ final class LocalStore: ObservableObject {
                 "created_at": b.createdAt,
             ]
         }
+        var favAuthorsDict: [String: Any] = [:]
+        for (k, v) in state.favoriteAuthors {
+            favAuthorsDict[k] = [
+                "name": v.name,
+                "sample_album_id": v.sampleAlbumId,
+                "added": v.added,
+            ]
+        }
         let payload: [String: Any] = [
             "format": "jmreader-backup-v1",
             "exported_at": Date().timeIntervalSince1970,
             "favorites": favsDict,
+            "favorite_authors": favAuthorsDict,
             "history": histDict,
             "searches": state.searches,
             "bookmarks": bookmarkArr,
@@ -733,7 +782,7 @@ final class LocalStore: ObservableObject {
         return try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
     }
 
-    func importBackupData(_ data: Data) throws -> (favorites: Int, history: Int, searches: Int) {
+    func importBackupData(_ data: Data) throws -> (favorites: Int, favoriteAuthors: Int, history: Int, searches: Int) {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw JMAPIError.missingData("备份文件格式无效")
         }
@@ -749,6 +798,23 @@ final class LocalStore: ObservableObject {
                     added: added
                 )
                 favCount += 1
+            }
+        }
+        var favAuthorCount = 0
+        if let favAuthors = root["favorite_authors"] as? [String: [String: Any]] {
+            for (rawKey, row) in favAuthors {
+                let name = ((row["name"] as? String) ?? rawKey).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { continue }
+                let added = Self.numDouble(row["added"], default: Date().timeIntervalSince1970)
+                if let cur = state.favoriteAuthors[name], cur.added > added { continue }
+                let sampleId = ((row["sample_album_id"] as? String) ?? (row["sampleAlbumId"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                state.favoriteAuthors[name] = FavoriteAuthorItem(
+                    name: name,
+                    sampleAlbumId: sampleId,
+                    added: added
+                )
+                favAuthorCount += 1
             }
         }
         var histCount = 0
@@ -839,7 +905,7 @@ final class LocalStore: ObservableObject {
         }
         syncPublished()
         save()
-        return (favCount, histCount, searchCount)
+        return (favCount, favAuthorCount, histCount, searchCount)
     }
 
     private static func numDouble(_ value: Any?, default fallback: Double) -> Double {

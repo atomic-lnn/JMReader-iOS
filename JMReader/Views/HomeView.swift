@@ -3,6 +3,7 @@ import SwiftUI
 private enum HomeRoute: Hashable {
     case album(String)
     case promote(PromoteSection)
+    case search(SearchRequest)
 }
 
 struct HomeView: View {
@@ -15,6 +16,7 @@ struct HomeView: View {
 
     @State private var navPath: [HomeRoute] = []
     @State private var activeTab: DiscoverSectionTab = .promote
+    @State private var visitedTabs: Set<DiscoverSectionTab> = [.promote]
 
     // 推荐（/promote）
     @State private var promoteSections: [PromoteSection] = []
@@ -90,6 +92,7 @@ struct HomeView: View {
                             let active = (activeTab == tab)
                             Button {
                                 if activeTab != tab {
+                                    visitedTabs.insert(tab)
                                     withAnimation(.easeInOut(duration: 0.18)) {
                                         activeTab = tab
                                     }
@@ -120,14 +123,32 @@ struct HomeView: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
 
-                    switch activeTab {
-                    case .promote:
-                        promoteContent
-                    case .latest:
-                        latestContent
-                    case .ranking:
-                        rankingContent
+                    ZStack {
+                        if visitedTabs.contains(.promote) {
+                            promoteContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(activeTab == .promote ? 1 : 0)
+                                .allowsHitTesting(activeTab == .promote)
+                                .zIndex(activeTab == .promote ? 1 : 0)
+                        }
+                        if visitedTabs.contains(.latest) {
+                            latestContent
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(activeTab == .latest ? 1 : 0)
+                                .allowsHitTesting(activeTab == .latest)
+                                .zIndex(activeTab == .latest ? 1 : 0)
+                        }
+                        if visitedTabs.contains(.ranking) {
+                            VStack(spacing: 0) {
+                                rankingContent
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(activeTab == .ranking ? 1 : 0)
+                            .allowsHitTesting(activeTab == .ranking)
+                            .zIndex(activeTab == .ranking ? 1 : 0)
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -152,9 +173,15 @@ struct HomeView: View {
             .navigationDestination(for: HomeRoute.self) { route in
                 switch route {
                 case .album(let aid):
-                    AlbumDetailView(albumId: aid, onTagSearch: onTagSearch)
+                    AlbumDetailView(albumId: aid) { req in
+                        navPath.append(.search(req))
+                    }
                 case .promote(let section):
                     PromoteSectionDetailView(section: section)
+                case .search(let req):
+                    ScopedSearchView(request: req) { aid in
+                        navPath.append(.album(aid))
+                    }
                 }
             }
             .onChange(of: navPath) { path in
@@ -457,6 +484,12 @@ struct HomeView: View {
         promoteError = nil
         do {
             promoteSections = try await store.api.promoteSections(forceRefresh: forceRefresh)
+        } catch is CancellationError {
+            isLoadingPromote = false
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            isLoadingPromote = false
+            return
         } catch {
             promoteError = error.localizedDescription
         }
@@ -480,6 +513,12 @@ struct HomeView: View {
                 latestHasMore = !list.isEmpty
             }
             latestPage = targetPage
+        } catch is CancellationError {
+            isLoadingLatest = false
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            isLoadingLatest = false
+            return
         } catch {
             latestError = error.localizedDescription
         }
@@ -510,6 +549,12 @@ struct HomeView: View {
             page = resp.page
             total = resp.total
             fallbackNotice = resp.fallbackToWeek
+        } catch is CancellationError {
+            isLoading = false
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            isLoading = false
+            return
         } catch {
             if reqKind == kind {
                 errorMessage = error.localizedDescription
@@ -527,11 +572,18 @@ private struct PromoteSectionDetailView: View {
 
     let section: PromoteSection
 
-    @State private var items: [AlbumSummary] = []
+    @State private var items: [AlbumSummary]
     @State private var page = 1
-    @State private var total = 0
+    @State private var total: Int
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var didInitialLoad = false
+
+    init(section: PromoteSection) {
+        self.section = section
+        _items = State(initialValue: section.items)
+        _total = State(initialValue: section.items.count)
+    }
 
     private var columns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -630,11 +682,9 @@ private struct PromoteSectionDetailView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task {
-            if items.isEmpty {
-                items = section.items
-                total = section.items.count
-                await load(reset: true)
-            }
+            guard !didInitialLoad else { return }
+            didInitialLoad = true
+            await load(reset: true)
         }
     }
 
@@ -655,6 +705,12 @@ private struct PromoteSectionDetailView: View {
             }
             page = targetPage
             total = max(res.total, items.count)
+        } catch is CancellationError {
+            isLoading = false
+            return
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            isLoading = false
+            return
         } catch {
             if items.isEmpty {
                 errorMessage = error.localizedDescription
