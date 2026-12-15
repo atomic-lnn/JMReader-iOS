@@ -66,6 +66,9 @@ actor JMAPIClient {
     private var promoteCache: CacheBox<[PromoteSection]>?
     private var rankingCache: [String: CacheBox<RankingResponse>] = [:]
     private var hotTagsCache: CacheBox<[String]>?
+    private var tagBlocksCache: CacheBox<[TagBlock]>?
+    private var searchCache: [String: CacheBox<SearchResponse>] = [:]
+    private var tagSearchCache: [String: CacheBox<[AlbumSummary]>] = [:]
     private var inFlightCovers: [String: Task<Data, Error>] = [:]
     private var inFlightPages: [String: Task<Data, Error>] = [:]
     private let coverCacheDir: URL
@@ -86,6 +89,9 @@ actor JMAPIClient {
             self.promoteCache = nil
             self.rankingCache.removeAll()
             self.hotTagsCache = nil
+            self.tagBlocksCache = nil
+            self.searchCache.removeAll()
+            self.tagSearchCache.removeAll()
         }
         if newSettings.imageDomains != settings.imageDomains {
             self.preferredImageDomain = nil
@@ -605,6 +611,58 @@ actor JMAPIClient {
         return tags
     }
 
+    /// 官方分组标签表（GET /categories -> blocks），用于搜索首页标签云与多标签筛选
+    func tagBlocks(forceRefresh: Bool = false) async -> [TagBlock] {
+        if !forceRefresh, let box = tagBlocksCache, box.isValid {
+            return box.value
+        }
+        guard let data = try? await requestJSON(path: "/categories") else { return [] }
+        guard let rawBlocks = data["blocks"] as? [[String: Any]] else { return [] }
+        var blocks: [TagBlock] = []
+        var seenTitles = Set<String>()
+        for row in rawBlocks {
+            let title = Self.asString(row["title"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let tags = Self.asStringArray(row["content"])
+            guard !title.isEmpty, !tags.isEmpty, seenTitles.insert(title).inserted else { continue }
+            blocks.append(TagBlock(title: title, tags: tags))
+        }
+        if !blocks.isEmpty {
+            tagBlocksCache = CacheBox(value: blocks, expiresAt: Date().addingTimeInterval(3600))
+        }
+        return blocks
+    }
+
+    private static func extractDirectJMId(_ raw: String) -> String? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        let stripped: String
+        if s.lowercased().hasPrefix("jm") {
+            stripped = String(s.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            stripped = s
+        }
+        guard stripped.count >= 4, stripped.count <= 9, stripped.allSatisfy(\.isNumber) else {
+            return nil
+        }
+        return stripped
+    }
+
+    private func applyFavorites(_ items: [AlbumSummary], localFavoriteIds: Set<String>, order: SearchOrder) -> [AlbumSummary] {
+        var updated = items.map { item -> AlbumSummary in
+            var copy = item
+            if localFavoriteIds.contains(item.id) {
+                copy.isFavorite = true
+            }
+            return copy
+        }
+        if order == .favoriteFirst {
+            let favs = updated.filter { $0.isFavorite }
+            let others = updated.filter { !$0.isFavorite }
+            updated = favs + others
+        }
+        return updated
+    }
+
     func search(
         keyword: String,
         page: Int = 1,
@@ -618,7 +676,60 @@ actor JMAPIClient {
             return SearchResponse(items: [], total: 0, page: 1, keyword: "", order: order)
         }
 
-        let response = try await searchWithScope(
+        let cacheKey = "\(trimmed)|\(page)|\(order.serverOrder)|\(scope.rawValue)|\(timeRange.rawValue)"
+        if let box = searchCache[cacheKey], box.isValid {
+            var cached = box.value
+            let refreshed = applyFavorites(cached.items, localFavoriteIds: localFavoriteIds, order: order)
+            cached = SearchResponse(
+                items: refreshed,
+                total: cached.total,
+                page: cached.page,
+                keyword: cached.keyword,
+                order: order,
+                effectiveScope: cached.effectiveScope,
+                hasMore: cached.hasMore,
+                notice: cached.notice,
+                isApproximate: cached.isApproximate
+            )
+            return cached
+        }
+
+        // 综合模式下输入纯数字车号或 JM+数字：先尝试精确定位，未命中再回退关键词搜索
+        var lookupNotice: String? = nil
+        if scope == .all && page == 1, let directId = Self.extractDirectJMId(trimmed) {
+            try Task.checkCancellation()
+            do {
+                let detail = try await album(id: directId)
+                let summary = AlbumSummary(
+                    id: detail.id,
+                    title: detail.title,
+                    author: detail.authors.first ?? "",
+                    isFavorite: localFavoriteIds.contains(detail.id)
+                )
+                let exact = SearchResponse(
+                    items: [summary],
+                    total: 1,
+                    page: 1,
+                    keyword: trimmed,
+                    order: order,
+                    effectiveScope: .all,
+                    hasMore: false,
+                    notice: "已通过车号 JM\(detail.id) 精确定位"
+                )
+                storeSearchCache(key: cacheKey, response: exact)
+                return exact
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw CancellationError()
+            } catch JMAPIError.missingData(_) {
+                lookupNotice = "未找到车号 JM\(directId)（可能车号有误或仅登录可见），以下为关键词搜索结果"
+            } catch {
+                lookupNotice = "车号 JM\(directId) 精确定位失败，已自动回退关键词搜索"
+            }
+        }
+
+        var response = try await searchWithScope(
             trimmed: trimmed,
             page: page,
             order: order,
@@ -638,9 +749,8 @@ actor JMAPIClient {
                     localFavoriteIds: localFavoriteIds
                 )
                 if !fallback.items.isEmpty {
-                    var result = fallback
-                    result.effectiveScope = .all
-                    return result
+                    response = fallback
+                    response.effectiveScope = .all
                 }
             } catch is CancellationError {
                 throw CancellationError()
@@ -650,7 +760,160 @@ actor JMAPIClient {
                 // 回退综合搜索失败时保留原始空结果
             }
         }
+        if let lookupNotice {
+            response.notice = lookupNotice
+        }
+        if !response.items.isEmpty {
+            storeSearchCache(key: cacheKey, response: response)
+        }
         return response
+    }
+
+    private func storeSearchCache(key: String, response: SearchResponse) {
+        if searchCache.count >= 64 {
+            searchCache = searchCache.filter { $0.value.isValid }
+            if searchCache.count >= 64 {
+                searchCache.removeAll()
+            }
+        }
+        searchCache[key] = CacheBox(value: response, expiresAt: Date().addingTimeInterval(300))
+    }
+
+    /// 多标签组合筛选（借鉴 NoAD-Smiple-JMReader：单标签直走原生 main_tag=3；多标签各取前 3 页在本地做交集/并集）
+    func tagSearch(
+        tags: [String],
+        mode: TagFilterMode = .and,
+        order: SearchOrder = .latest,
+        timeRange: SearchTimeRange = .all,
+        page: Int = 1,
+        pageSize: Int = 80,
+        localFavoriteIds: Set<String> = []
+    ) async throws -> SearchResponse {
+        var cleaned: [String] = []
+        for raw in tags {
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !cleaned.contains(t) {
+                cleaned.append(t)
+            }
+            if cleaned.count >= 5 { break }
+        }
+        guard !cleaned.isEmpty else {
+            return SearchResponse(items: [], total: 0, page: 1, keyword: "", order: order, effectiveScope: .tag)
+        }
+
+        // 单标签直接走原生标签搜索，支持完整翻页
+        if cleaned.count == 1 {
+            return try await search(
+                keyword: cleaned[0],
+                page: page,
+                order: order,
+                scope: .tag,
+                timeRange: timeRange,
+                localFavoriteIds: localFavoriteIds
+            )
+        }
+
+        let maxPagesPerTag = 3
+        let cacheKey = "\(cleaned.joined(separator: ","))|\(mode.rawValue)|\(order.serverOrder)|\(timeRange.rawValue)"
+        let combined: [AlbumSummary]
+        if let box = tagSearchCache[cacheKey], box.isValid {
+            combined = box.value
+        } else {
+            let target = (page + 1) * pageSize
+            var seen: [String: AlbumSummary] = [:]
+            var ranks: [String: [String: Int]] = [:]
+            var exhausted: [String: Bool] = [:]
+            var accumulatedCount: [String: Int] = [:]
+            for t in cleaned {
+                ranks[t] = [:]
+                exhausted[t] = false
+                accumulatedCount[t] = 0
+            }
+
+            for pageNo in 1...maxPagesPerTag {
+                var progressed = false
+                for tag in cleaned {
+                    if exhausted[tag] == true { continue }
+                    try Task.checkCancellation()
+                    let resp = try await searchWithScope(
+                        trimmed: tag,
+                        page: pageNo,
+                        order: order,
+                        scope: .tag,
+                        timeRange: timeRange,
+                        localFavoriteIds: localFavoriteIds
+                    )
+                    let batch = resp.items
+                    if batch.count < pageSize {
+                        exhausted[tag] = true
+                    }
+                    if batch.isEmpty { continue }
+                    progressed = true
+                    let base = accumulatedCount[tag] ?? 0
+                    accumulatedCount[tag] = base + batch.count
+                    for (offset, item) in batch.enumerated() {
+                        if ranks[tag]?[item.id] == nil {
+                            ranks[tag]?[item.id] = base + offset
+                        }
+                        if seen[item.id] == nil {
+                            seen[item.id] = item
+                        }
+                    }
+                }
+                if !progressed { break }
+                let matchedIds = Self.combinedTagIds(seen: seen, ranks: ranks, tags: cleaned, mode: mode)
+                if matchedIds.count >= target || exhausted.values.allSatisfy({ $0 }) {
+                    break
+                }
+            }
+
+            var keepIds = Self.combinedTagIds(seen: seen, ranks: ranks, tags: cleaned, mode: mode)
+            keepIds.sort { a, b in
+                let rankA = cleaned.compactMap { ranks[$0]?[a] }.min() ?? Int.max
+                let rankB = cleaned.compactMap { ranks[$0]?[b] }.min() ?? Int.max
+                return rankA < rankB
+            }
+            combined = keepIds.compactMap { seen[$0] }
+            if tagSearchCache.count >= 32 {
+                tagSearchCache = tagSearchCache.filter { $0.value.isValid }
+                if tagSearchCache.count >= 32 {
+                    tagSearchCache.removeAll()
+                }
+            }
+            tagSearchCache[cacheKey] = CacheBox(value: combined, expiresAt: Date().addingTimeInterval(3600))
+        }
+
+        let ordered = applyFavorites(combined, localFavoriteIds: localFavoriteIds, order: order)
+        let start = max(0, (page - 1) * pageSize)
+        let end = min(ordered.count, start + pageSize)
+        let pageItems = start < end ? Array(ordered[start..<end]) : []
+        return SearchResponse(
+            items: pageItems,
+            total: ordered.count,
+            page: page,
+            keyword: cleaned.joined(separator: " + "),
+            order: order,
+            effectiveScope: .tag,
+            hasMore: end < ordered.count,
+            notice: nil,
+            isApproximate: true
+        )
+    }
+
+    private static func combinedTagIds(
+        seen: [String: AlbumSummary],
+        ranks: [String: [String: Int]],
+        tags: [String],
+        mode: TagFilterMode
+    ) -> [String] {
+        switch mode {
+        case .and:
+            return seen.keys.filter { aid in
+                tags.allSatisfy { ranks[$0]?[aid] != nil }
+            }
+        case .or:
+            return Array(seen.keys)
+        }
     }
 
     private func searchWithScope(
@@ -740,12 +1003,14 @@ actor JMAPIClient {
         }
 
         let maxTotal = results.map(\.resp.total).max() ?? merged.count
+        let anyHasMore = results.contains { $0.resp.hasMore }
         return SearchResponse(
             items: merged,
             total: max(maxTotal, merged.count),
             page: page,
             keyword: trimmed,
-            order: order
+            order: order,
+            hasMore: anyHasMore || merged.count >= 80
         )
     }
 
@@ -779,7 +1044,15 @@ actor JMAPIClient {
                 author: detail.authors.first ?? "",
                 isFavorite: localFavoriteIds.contains(detail.id)
             )
-            return SearchResponse(items: [summary], total: 1, page: 1, keyword: keyword, order: order)
+            return SearchResponse(
+                items: [summary],
+                total: 1,
+                page: 1,
+                keyword: keyword,
+                order: order,
+                hasMore: false,
+                notice: "已通过车号 JM\(detail.id) 精确定位"
+            )
         }
 
         var items = Self.parseSummaryList(data["content"], localFavoriteIds: localFavoriteIds)
@@ -789,7 +1062,15 @@ actor JMAPIClient {
             items = favs + others
         }
         let total = Self.asInt(data["total"], default: items.count)
-        return SearchResponse(items: items, total: total, page: page, keyword: keyword, order: order)
+        let hasMore = (items.count >= 80) || (page * 80 < total)
+        return SearchResponse(
+            items: items,
+            total: total,
+            page: page,
+            keyword: keyword,
+            order: order,
+            hasMore: hasMore
+        )
     }
 
     func album(id: String, allowRedirect: Bool = true, forceRefresh: Bool = false) async throws -> AlbumDetail {

@@ -131,6 +131,8 @@ enum SearchOrder: String, CaseIterable, Identifiable, Codable {
     case week = "mv_w"
     case month = "mv_m"
     case pictures = "mp"
+    case rating = "tr"
+    case comments = "md"
     case favoriteFirst = "fav"
 
     var id: String { rawValue }
@@ -143,6 +145,8 @@ enum SearchOrder: String, CaseIterable, Identifiable, Codable {
         case .week: return "本周热门"
         case .month: return "本月热门"
         case .pictures: return "最多图片"
+        case .rating: return "评分最高"
+        case .comments: return "最多评论"
         case .favoriteFirst: return "本地收藏优先"
         }
     }
@@ -156,6 +160,8 @@ enum SearchScope: String, CaseIterable, Identifiable, Codable {
     case all = "0"
     case author = "2"
     case tag = "3"
+    case work = "1"
+    case actor = "4"
 
     var id: String { rawValue }
 
@@ -164,8 +170,30 @@ enum SearchScope: String, CaseIterable, Identifiable, Codable {
         case .all: return "综合"
         case .author: return "作者"
         case .tag: return "标签"
+        case .work: return "作品"
+        case .actor: return "人物"
         }
     }
+}
+
+enum TagFilterMode: String, CaseIterable, Identifiable, Codable {
+    case and = "and"
+    case or = "or"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .and: return "同时具备"
+        case .or: return "任一即可"
+        }
+    }
+}
+
+struct TagBlock: Identifiable, Hashable {
+    var id: String { title }
+    let title: String
+    let tags: [String]
 }
 
 enum SearchTimeRange: String, CaseIterable, Identifiable, Codable {
@@ -288,6 +316,9 @@ struct SearchResponse {
     let keyword: String
     let order: SearchOrder
     var effectiveScope: SearchScope? = nil
+    var hasMore: Bool = false
+    var notice: String? = nil
+    var isApproximate: Bool = false
 }
 
 struct ChapterItem: Identifiable, Hashable, Codable {
