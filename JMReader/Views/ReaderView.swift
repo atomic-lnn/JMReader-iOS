@@ -63,6 +63,14 @@ struct ReaderView: View {
     @State private var isLoadingChapter = true
     @State private var chapterError: String?
     @State private var chapterGen = 0
+    @State private var pendingScrollTarget: Int? = nil
+    @State private var spreadCache: [String: UIImage] = [:]
+    @State private var pageTasks: [Int: Task<Void, Never>] = [:]
+    @State private var availableImageDomains: [String] = []
+    @State private var selectedImageDomain: String = ""
+    @State private var drawerTab: Int = 0
+    @State private var keepAwake: Bool = true
+    @State private var dimInDark: Bool = false
 
     // 连续滚动模式下的缩放与水平拖拽
     @State private var scrollZoom: CGFloat = 1.0
@@ -70,7 +78,7 @@ struct ReaderView: View {
     @State private var scrollPanX: CGFloat = 0
     @State private var scrollBasePanX: CGFloat = 0
 
-    private let keepRadius = 10
+    private let keepRadius = 6
 
     var body: some View {
         ZStack {
@@ -115,6 +123,13 @@ struct ReaderView: View {
                     .foregroundColor(AppTheme.textDim(scheme))
             } else {
                 readerContent
+                    .overlay {
+                        if scheme == .dark && dimInDark {
+                            Color.black.opacity(0.24)
+                                .allowsHitTesting(false)
+                                .ignoresSafeArea()
+                        }
+                    }
             }
 
             if showBars {
@@ -141,11 +156,21 @@ struct ReaderView: View {
             scaleMode = store.settings.imageScaleMode
             pageSpacing = store.settings.pageSpacing
             widthPercent = store.settings.readerWidthPercent
+            keepAwake = store.settings.keepScreenAwake
+            dimInDark = store.settings.dimImagesInDarkMode
+            UIApplication.shared.isIdleTimerDisabled = keepAwake
+            availableImageDomains = await store.api.currentImageDomains()
+            selectedImageDomain = await store.api.currentPreferredImageDomain() ?? availableImageDomains.first ?? ""
             let startIdx = max(0, min(config.chapterIndex, max(0, config.chapters.count - 1)))
             await openChapter(startIdx, targetPage: max(1, config.initialPage))
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            pageTasks.values.forEach { $0.cancel() }
+            pageTasks.removeAll()
             saveCurrentProgress()
+            store.flushSave()
+            Task { await store.trimCacheIfNeeded(protectedPhotoId: nil) }
         }
     }
 
@@ -155,7 +180,7 @@ struct ReaderView: View {
     private var readerContent: some View {
         switch readMode {
         case .scroll:
-            scrollReaderView
+            scrollReaderView.id(chapterGen)
         case .single:
             singlePageReaderView
         case .double:
@@ -176,7 +201,7 @@ struct ReaderView: View {
                             scrollPageCell(pageNum, pageWidth: pageW)
                                 .id(pageNum)
                                 .onAppear {
-                                    if currentPage != pageNum {
+                                    if pendingScrollTarget == nil && currentPage != pageNum {
                                         currentPage = pageNum
                                         saveCurrentProgress()
                                     }
@@ -244,9 +269,12 @@ struct ReaderView: View {
                     toggleBars()
                 }
                 .onAppear {
-                    if currentPage > 1 {
+                    if let target = pendingScrollTarget {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                            proxy.scrollTo(currentPage, anchor: .top)
+                            proxy.scrollTo(target, anchor: .top)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                pendingScrollTarget = nil
+                            }
                         }
                     }
                 }
@@ -304,15 +332,9 @@ struct ReaderView: View {
                 let currentIsSpread = ImageSizingHelper.isWideSpread(curImg)
                 let nextPageNum = currentPage + 1
                 let nextImg = (!currentIsSpread && nextPageNum <= totalPages) ? loadedImages[nextPageNum] : nil
-                let displayImage: UIImage = {
-                    if currentIsSpread {
-                        return curImg
-                    }
-                    if let nextImg, !ImageSizingHelper.isWideSpread(nextImg) {
-                        return ImageSizingHelper.composeSpread(left: nextImg, right: curImg)
-                    }
-                    return curImg
-                }()
+                let wantsSpread = nextImg.map { !ImageSizingHelper.isWideSpread($0) } ?? false
+                let spreadKey = "\(chapterGen)-\(currentPage)"
+                let displayImage = wantsSpread ? (spreadCache[spreadKey] ?? curImg) : curImg
 
                 ZoomablePageView(
                     image: displayImage,
@@ -320,18 +342,27 @@ struct ReaderView: View {
                     widthPercent: widthPercent,
                     onSingleTap: toggleBars
                 )
-                .id("spread-\(chapterIndex)-\(currentPage)-\(nextImg != nil)")
+                .id("spread-\(chapterIndex)-\(currentPage)")
                 .ignoresSafeArea()
+                .task(id: wantsSpread ? spreadKey : "") {
+                    guard wantsSpread, spreadCache[spreadKey] == nil, let left = nextImg else { return }
+                    let right = curImg
+                    let composed = await Task.detached(priority: .userInitiated) { () -> UIImage in
+                        ImageSizingHelper.composeSpread(left: left, right: right)
+                    }.value
+                    guard spreadKey == "\(chapterGen)-\(currentPage)" else { return }
+                    spreadCache = [spreadKey: composed]
+                }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 44)
                         .onEnded { val in
                             let horizontal = abs(val.translation.width) > abs(val.translation.height) * 1.4
                             guard horizontal else { return }
-                            let step = currentIsSpread ? 1 : 2
                             if val.translation.width > 44 {
-                                advanceDoublePage(step: step)
+                                advanceDoublePage(step: wantsSpread ? 2 : 1)
                             } else if val.translation.width < -44 {
-                                advanceDoublePage(step: -step)
+                                let prevIsWide = loadedImages[currentPage - 1].map { ImageSizingHelper.isWideSpread($0) } ?? false
+                                advanceDoublePage(step: prevIsWide ? -1 : -2)
                             }
                         }
                 )
@@ -381,7 +412,7 @@ struct ReaderView: View {
     private func retryPlaceholder(_ pageNum: Int) -> some View {
         Button {
             failedPages.remove(pageNum)
-            loadPage(pageNum, force: true)
+            loadPage(pageNum, force: true, forceRefresh: true)
         } label: {
             VStack(spacing: 8) {
                 Image(systemName: "arrow.clockwise")
@@ -463,6 +494,26 @@ struct ReaderView: View {
             }
 
             Spacer()
+
+            if chapterIndex < config.chapters.count {
+                let ch = config.chapters[chapterIndex]
+                let bookmarked = store.isBookmarked(albumId: config.albumId, chapterId: ch.id, page: currentPage)
+                Button {
+                    store.toggleBookmark(
+                        albumId: config.albumId,
+                        albumTitle: config.title,
+                        chapterId: ch.id,
+                        chapterIndex: ch.index,
+                        chapterTitle: ch.title,
+                        page: currentPage
+                    )
+                } label: {
+                    Image(systemName: bookmarked ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(bookmarked ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
+                        .frame(width: 34, height: 34)
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -484,6 +535,7 @@ struct ReaderView: View {
                 HStack(spacing: 8) {
                     ForEach(ReaderMode.allCases) { mode in
                         pillButton(mode.title, active: readMode == mode) {
+                            pendingScrollTarget = currentPage > 1 ? currentPage : nil
                             readMode = mode
                             resetScrollZoom()
                             store.updateSettings { $0.readerMode = mode }
@@ -552,6 +604,58 @@ struct ReaderView: View {
                     step: 5
                 )
                 .tint(AppTheme.accent(scheme))
+            }
+
+            HStack(spacing: 8) {
+                pillButton(keepAwake ? "屏幕常亮：开" : "屏幕常亮：关", active: keepAwake) {
+                    keepAwake.toggle()
+                    UIApplication.shared.isIdleTimerDisabled = keepAwake
+                    store.updateSettings { $0.keepScreenAwake = keepAwake }
+                }
+                pillButton(dimInDark ? "深色压暗：开" : "深色压暗：关", active: dimInDark) {
+                    dimInDark.toggle()
+                    store.updateSettings { $0.dimImagesInDarkMode = dimInDark }
+                }
+            }
+
+            if config.localAlbum == nil && !availableImageDomains.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("图床分流（切线即刻重试）")
+                        .font(.caption)
+                        .foregroundColor(AppTheme.textDim(scheme))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(Array(availableImageDomains.enumerated()), id: \.element) { idx, domain in
+                                let active = (selectedImageDomain == domain)
+                                Button {
+                                    selectedImageDomain = domain
+                                    Task {
+                                        await store.api.selectImageDomain(domain)
+                                        let retryList = Array(failedPages)
+                                        failedPages.removeAll()
+                                        if loadedImages[currentPage] == nil {
+                                            loadPage(currentPage, force: true, forceRefresh: true)
+                                        }
+                                        for p in retryList where p != currentPage {
+                                            loadPage(p, force: true, forceRefresh: true)
+                                        }
+                                    }
+                                } label: {
+                                    Text("线路 \(idx + 1)")
+                                        .font(.caption.weight(active ? .semibold : .regular))
+                                        .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
             }
         }
         .padding(.horizontal, 18)
@@ -684,36 +788,102 @@ struct ReaderView: View {
 
     private var chapterDrawerSheet: some View {
         NavigationStack {
-            List {
-                ForEach(Array(config.chapters.enumerated()), id: \.element.id) { idx, ch in
-                    Button {
-                        showChapterSheet = false
-                        if idx != chapterIndex {
-                            Task { await openChapter(idx, targetPage: 1) }
+            VStack(spacing: 0) {
+                Picker("抽屉视图", selection: $drawerTab) {
+                    Text("目录 (\(config.chapters.count))").tag(0)
+                    Text("书签 (\(store.bookmarks(for: config.albumId).count))").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if drawerTab == 0 {
+                    List {
+                        ForEach(Array(config.chapters.enumerated()), id: \.element.id) { idx, ch in
+                            Button {
+                                showChapterSheet = false
+                                if idx != chapterIndex {
+                                    Task { await openChapter(idx, targetPage: 1) }
+                                }
+                            } label: {
+                                HStack {
+                                    Text("\(ch.index)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundColor(AppTheme.textDim(scheme))
+                                        .frame(width: 28, alignment: .leading)
+                                    Text(ch.title)
+                                        .font(.subheadline.weight(idx == chapterIndex ? .semibold : .regular))
+                                        .foregroundColor(AppTheme.text(scheme))
+                                    Spacer()
+                                    if idx == chapterIndex {
+                                        Text("当前")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundColor(AppTheme.accentForeground(scheme))
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(Capsule().fill(AppTheme.accent(scheme)))
+                                    }
+                                }
+                            }
                         }
-                    } label: {
-                        HStack {
-                            Text("\(ch.index)")
-                                .font(.caption.monospacedDigit())
+                    }
+                } else {
+                    let bms = store.bookmarks(for: config.albumId)
+                    if bms.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: "bookmark")
+                                .font(.system(size: 34))
                                 .foregroundColor(AppTheme.textDim(scheme))
-                                .frame(width: 28, alignment: .leading)
-                            Text(ch.title)
-                                .font(.subheadline.weight(idx == chapterIndex ? .semibold : .regular))
-                                .foregroundColor(AppTheme.text(scheme))
-                            Spacer()
-                            if idx == chapterIndex {
-                                Text("当前")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundColor(AppTheme.accentForeground(scheme))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(AppTheme.accent(scheme)))
+                            Text("还没有书签")
+                                .font(.headline)
+                            Text("阅读时点击右上角书签图标即可收藏当前页")
+                                .font(.caption)
+                                .foregroundColor(AppTheme.textDim(scheme))
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        List {
+                            ForEach(bms) { bm in
+                                Button {
+                                    showChapterSheet = false
+                                    if let idx = config.chapters.firstIndex(where: { $0.id == bm.chapterId })
+                                        ?? config.chapters.firstIndex(where: { $0.index == bm.chapterIndex }) {
+                                        if idx != chapterIndex {
+                                            Task { await openChapter(idx, targetPage: bm.page) }
+                                        } else {
+                                            let target = min(max(1, bm.page), max(1, totalPages))
+                                            currentPage = target
+                                            sliderJumpTrigger = target
+                                            loadWindow(around: target)
+                                        }
+                                    }
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(bm.chapterTitle.isEmpty ? "第 \(bm.chapterIndex) 话" : bm.chapterTitle)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundColor(AppTheme.text(scheme))
+                                            Text("第 \(bm.page) 页")
+                                                .font(.caption)
+                                                .foregroundColor(AppTheme.textDim(scheme))
+                                        }
+                                        Spacer()
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.caption)
+                                            .foregroundColor(AppTheme.textDim(scheme))
+                                    }
+                                }
+                            }
+                            .onDelete { offsets in
+                                for idx in offsets {
+                                    store.removeBookmark(id: bms[idx].id)
+                                }
                             }
                         }
                     }
                 }
             }
-            .navigationTitle("目录（共 \(config.chapters.count) 话）")
+            .navigationTitle(drawerTab == 0 ? "目录（共 \(config.chapters.count) 话）" : "本书书签")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
@@ -737,15 +907,24 @@ struct ReaderView: View {
     }
 
     private func advanceDoublePage(step: Int) {
-        let next = currentPage + step
-        if next >= 1 && next <= totalPages {
-            currentPage = next
-            loadWindow(around: next)
-            saveCurrentProgress()
-        } else if step > 0 && chapterIndex + 1 < config.chapters.count {
-            Task { await openChapter(chapterIndex + 1, targetPage: 1) }
-        } else if step < 0 && chapterIndex > 0 {
-            Task { await openChapter(chapterIndex - 1, targetPage: 1) }
+        if step > 0 {
+            let next = currentPage + step
+            if next <= totalPages {
+                currentPage = next
+                loadWindow(around: next)
+                saveCurrentProgress()
+            } else if chapterIndex + 1 < config.chapters.count {
+                Task { await openChapter(chapterIndex + 1, targetPage: 1) }
+            }
+        } else {
+            if currentPage > 1 {
+                let next = max(1, currentPage + step)
+                currentPage = next
+                loadWindow(around: next)
+                saveCurrentProgress()
+            } else if chapterIndex > 0 {
+                Task { await openChapter(chapterIndex - 1, targetPage: Int.max) }
+            }
         }
     }
 
@@ -756,6 +935,8 @@ struct ReaderView: View {
         }
         chapterGen += 1
         let gen = chapterGen
+        pageTasks.values.forEach { $0.cancel() }
+        pageTasks.removeAll()
         chapterIndex = index
         currentPage = max(1, targetPage)
         totalPages = 0
@@ -765,15 +946,23 @@ struct ReaderView: View {
         pageAspectRatios.removeAll()
         failedPages.removeAll()
         inFlightPages.removeAll()
+        spreadCache.removeAll()
+        pendingScrollTarget = nil
         chapterError = nil
         isLoadingChapter = true
         resetScrollZoom()
 
-        if let local = config.localAlbum, index < local.chapters.count {
+        if let local = config.localAlbum {
+            guard index < local.chapters.count else {
+                chapterError = "离线文件中找不到该章节"
+                isLoadingChapter = false
+                return
+            }
             let ch = local.chapters[index]
             localFiles = ch.files.map { store.localFileURL(albumId: local.id, relativePath: $0) }
             totalPages = localFiles.count
             currentPage = min(max(1, targetPage), max(1, totalPages))
+            pendingScrollTarget = currentPage > 1 ? currentPage : nil
             isLoadingChapter = false
             loadWindow(around: currentPage)
             return
@@ -786,6 +975,7 @@ struct ReaderView: View {
             photoDetail = detail
             totalPages = detail.imageNames.count
             currentPage = min(max(1, targetPage), max(1, totalPages))
+            pendingScrollTarget = currentPage > 1 ? currentPage : nil
             isLoadingChapter = false
             loadWindow(around: currentPage)
         } catch {
@@ -808,24 +998,34 @@ struct ReaderView: View {
         for key in Array(loadedImages.keys) where key < lo || key > hi {
             loadedImages.removeValue(forKey: key)
         }
+        for key in Array(pageTasks.keys) where key < lo || key > hi {
+            pageTasks[key]?.cancel()
+            pageTasks.removeValue(forKey: key)
+            inFlightPages.remove(key)
+        }
     }
 
-    private func loadPage(_ pageNum: Int, force: Bool) {
+    private func loadPage(_ pageNum: Int, force: Bool, forceRefresh: Bool = false) {
         guard pageNum >= 1 && pageNum <= totalPages else { return }
         if !force && (loadedImages[pageNum] != nil || inFlightPages.contains(pageNum)) {
             return
+        }
+        if force {
+            pageTasks[pageNum]?.cancel()
+            pageTasks.removeValue(forKey: pageNum)
         }
         inFlightPages.insert(pageNum)
         let gen = chapterGen
 
         if !localFiles.isEmpty {
             let url = localFiles[pageNum - 1]
-            Task {
+            pageTasks[pageNum] = Task {
                 let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     guard let data = try? Data(contentsOf: url) else { return nil }
-                    return ImageSizingHelper.decode(data, maxPixelDimension: 8192)
+                    return ImageSizingHelper.decode(data, maxPixelDimension: 4096)
                 }.value
-                guard gen == chapterGen else { return }
+                guard gen == chapterGen && !Task.isCancelled else { return }
+                pageTasks.removeValue(forKey: pageNum)
                 inFlightPages.remove(pageNum)
                 if let img {
                     if img.size.width > 0 {
@@ -848,13 +1048,20 @@ struct ReaderView: View {
         let pid = photo.id
         let sid = photo.scrambleId
 
-        Task {
+        pageTasks[pageNum] = Task {
             do {
-                let data = try await store.api.fetchPageData(photoId: pid, imageName: imgName, scrambleId: sid)
+                let data = try await store.api.fetchPageData(
+                    photoId: pid,
+                    imageName: imgName,
+                    scrambleId: sid,
+                    forceRefresh: forceRefresh
+                )
+                if Task.isCancelled { return }
                 let ui = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    ImageSizingHelper.decode(data, maxPixelDimension: 8192)
+                    ImageSizingHelper.decode(data, maxPixelDimension: 4096)
                 }.value
-                guard gen == chapterGen else { return }
+                guard gen == chapterGen && !Task.isCancelled else { return }
+                pageTasks.removeValue(forKey: pageNum)
                 inFlightPages.remove(pageNum)
                 if let ui {
                     if ui.size.width > 0 {
@@ -866,7 +1073,8 @@ struct ReaderView: View {
                     failedPages.insert(pageNum)
                 }
             } catch {
-                guard gen == chapterGen else { return }
+                guard gen == chapterGen && !Task.isCancelled else { return }
+                pageTasks.removeValue(forKey: pageNum)
                 inFlightPages.remove(pageNum)
                 failedPages.insert(pageNum)
             }
@@ -876,13 +1084,18 @@ struct ReaderView: View {
     private func saveCurrentProgress() {
         guard totalPages > 0, chapterIndex < config.chapters.count else { return }
         let ch = config.chapters[chapterIndex]
+        var chapterTotal = config.chapters.count
+        if config.localAlbum != nil, let old = store.progress(for: config.albumId) {
+            chapterTotal = max(chapterTotal, old.chapterTotal)
+        }
+        chapterTotal = max(chapterTotal, ch.index)
         store.saveProgress(ReadingProgress(
             id: config.albumId,
             title: config.title,
-            chapterIndex: chapterIndex + 1,
+            chapterIndex: ch.index,
             chapterId: ch.id,
             chapterTitle: ch.title,
-            chapterTotal: config.chapters.count,
+            chapterTotal: chapterTotal,
             page: currentPage,
             count: totalPages,
             updated: Date().timeIntervalSince1970,

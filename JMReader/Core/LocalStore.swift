@@ -9,6 +9,8 @@ final class LocalStore: ObservableObject {
     @Published var searches: [String] = []
     @Published var downloadedAlbums: [DownloadedAlbum] = []
     @Published var activeDownloads: [DownloadTaskState] = []
+    @Published var bookmarks: [BookmarkItem] = []
+    @Published var lastDomainRefreshDate: Date? = nil
     @Published var cacheSizeBytes: Int64 = 0
     @Published var cacheFileCount: Int = 0
 
@@ -20,6 +22,8 @@ final class LocalStore: ObservableObject {
     private let stateFile: URL
     private var state = PersistedState()
     private var downloadTasks: [String: Task<Void, Never>] = [:]
+    private var pendingSave: DispatchWorkItem?
+    private static let persistQueue = DispatchQueue(label: "com.jmreader.persist", qos: .utility)
 
     init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -40,8 +44,19 @@ final class LocalStore: ObservableObject {
             initialSettings = decoded.settings
         }
         self.api = JMAPIClient(settings: initialSettings, cacheRoot: cacheRoot)
+        if !state.cachedAPIDomains.isEmpty {
+            let cached = state.cachedAPIDomains
+            Task { await api.setDynamicDomains(cached) }
+        }
+        if state.domainsUpdatedAt > 0 {
+            self.lastDomainRefreshDate = Date(timeIntervalSince1970: state.domainsUpdatedAt)
+        }
         self.syncPublished()
-        Task { await refreshCacheStats() }
+        Task {
+            await refreshCacheStats()
+            _ = await refreshDynamicDomainsIfNeeded(force: false)
+            await trimCacheIfNeeded()
+        }
     }
 
     // MARK: - State Sync & Save
@@ -52,13 +67,32 @@ final class LocalStore: ObservableObject {
         history = state.history.values.sorted { $0.updated > $1.updated }
         searches = state.searches
         downloadedAlbums = state.downloads.values.sorted { $0.updatedAt > $1.updatedAt }
+        bookmarks = state.bookmarks.sorted { $0.createdAt > $1.createdAt }
     }
 
     private func save() {
+        pendingSave?.cancel()
+        let snapshot = state
+        let url = stateFile
+        let work = DispatchWorkItem { LocalStore.writeState(snapshot, to: url) }
+        pendingSave = work
+        Self.persistQueue.asyncAfter(deadline: .now() + 0.6, execute: work)
+    }
+
+    /// 立即落盘（进入后台、退出阅读器时调用）
+    func flushSave() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        let snapshot = state
+        let url = stateFile
+        Self.persistQueue.async { LocalStore.writeState(snapshot, to: url) }
+    }
+
+    nonisolated private static func writeState(_ snapshot: PersistedState, to url: URL) {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? encoder.encode(state) {
-            try? data.write(to: stateFile, options: .atomic)
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(snapshot) {
+            try? data.write(to: url, options: .atomic)
         }
     }
 
@@ -117,7 +151,7 @@ final class LocalStore: ObservableObject {
             let keep = state.history.values.sorted { $0.updated > $1.updated }.prefix(200)
             state.history = Dictionary(uniqueKeysWithValues: keep.map { ($0.id, $0) })
         }
-        syncPublished()
+        history = state.history.values.sorted { $0.updated > $1.updated }
         save()
     }
 
@@ -147,6 +181,78 @@ final class LocalStore: ObservableObject {
         save()
     }
 
+    // MARK: - Bookmarks
+
+    func bookmarks(for albumId: String) -> [BookmarkItem] {
+        bookmarks.filter { $0.albumId == albumId }
+    }
+
+    func isBookmarked(albumId: String, chapterId: String, page: Int) -> Bool {
+        state.bookmarks.contains {
+            $0.albumId == albumId && $0.chapterId == chapterId && $0.page == page
+        }
+    }
+
+    @discardableResult
+    func toggleBookmark(
+        albumId: String,
+        albumTitle: String,
+        chapterId: String,
+        chapterIndex: Int,
+        chapterTitle: String,
+        page: Int
+    ) -> Bool {
+        if let idx = state.bookmarks.firstIndex(where: {
+            $0.albumId == albumId && $0.chapterId == chapterId && $0.page == page
+        }) {
+            state.bookmarks.remove(at: idx)
+            syncPublished()
+            save()
+            return false
+        } else {
+            let item = BookmarkItem(
+                id: UUID().uuidString,
+                albumId: albumId,
+                albumTitle: albumTitle,
+                chapterId: chapterId,
+                chapterIndex: chapterIndex,
+                chapterTitle: chapterTitle,
+                page: page,
+                createdAt: Date().timeIntervalSince1970
+            )
+            state.bookmarks.insert(item, at: 0)
+            syncPublished()
+            save()
+            return true
+        }
+    }
+
+    func removeBookmark(id: String) {
+        state.bookmarks.removeAll { $0.id == id }
+        syncPublished()
+        save()
+    }
+
+    // MARK: - Dynamic Domain Refresh
+
+    func refreshDynamicDomainsIfNeeded(force: Bool = false) async -> [String]? {
+        if !force {
+            guard state.settings.autoRefreshDomains else { return nil }
+            let age = Date().timeIntervalSince1970 - state.domainsUpdatedAt
+            if age < 86400 && !state.cachedAPIDomains.isEmpty {
+                return nil
+            }
+        }
+        guard let domains = try? await api.refreshDynamicDomains(), !domains.isEmpty else {
+            return nil
+        }
+        state.cachedAPIDomains = domains
+        state.domainsUpdatedAt = Date().timeIntervalSince1970
+        lastDomainRefreshDate = Date(timeIntervalSince1970: state.domainsUpdatedAt)
+        save()
+        return domains
+    }
+
     // MARK: - Offline Downloads
 
     func localFileURL(albumId: String, relativePath: String) -> URL {
@@ -156,8 +262,18 @@ final class LocalStore: ObservableObject {
     }
 
     func localCoverURL(for album: DownloadedAlbum) -> URL? {
+        let coverURL = downloadsRoot
+            .appendingPathComponent(album.id, isDirectory: true)
+            .appendingPathComponent("cover.jpg")
+        if FileManager.default.fileExists(atPath: coverURL.path) {
+            return coverURL
+        }
         guard let firstFile = album.chapters.first?.files.first else { return nil }
         return localFileURL(albumId: album.id, relativePath: firstFile)
+    }
+
+    func clearFinishedDownloads() {
+        activeDownloads.removeAll { $0.status != .running }
     }
 
     func startDownload(album: AlbumDetail, selectedChapterIds: Set<String>? = nil) {
@@ -214,6 +330,12 @@ final class LocalStore: ObservableObject {
         let albumDir = downloadsRoot.appendingPathComponent(album.id, isDirectory: true)
         try? FileManager.default.createDirectory(at: albumDir, withIntermediateDirectories: true)
 
+        let coverDest = albumDir.appendingPathComponent("cover.jpg")
+        if !FileManager.default.fileExists(atPath: coverDest.path),
+           let coverData = try? await api.fetchCoverData(albumId: album.id) {
+            try? coverData.write(to: coverDest, options: .atomic)
+        }
+
         var existingChapters: [String: DownloadedChapter] = [:]
         if let old = state.downloads[album.id] {
             for ch in old.chapters {
@@ -224,6 +346,7 @@ final class LocalStore: ObservableObject {
         var totalPages = 0
         var donePages = 0
         var failedPages = 0
+        let apiClient = self.api
 
         for (seq, ch) in chapters.enumerated() {
             if Task.isCancelled { break }
@@ -240,49 +363,74 @@ final class LocalStore: ObservableObject {
                 let chDir = albumDir.appendingPathComponent(folderName, isDirectory: true)
                 try? FileManager.default.createDirectory(at: chDir, withIntermediateDirectories: true)
 
-                var savedFiles: [String] = []
+                var fileSlots = Array<String?>(repeating: nil, count: photo.imageNames.count)
+                var pending: [(idx: Int, imgName: String, relPath: String, destURL: URL)] = []
+
                 for (pIdx, imgName) in photo.imageNames.enumerated() {
-                    if Task.isCancelled { break }
                     let fileName = String(format: "%04d.jpg", pIdx + 1)
                     let relPath = "\(folderName)/\(fileName)"
                     let destURL = albumDir.appendingPathComponent(relPath)
-
-                    if FileManager.default.fileExists(atPath: destURL.path) {
-                        savedFiles.append(relPath)
+                    if OfflineExportHelper.isValidImageFile(at: destURL) {
+                        fileSlots[pIdx] = relPath
                         donePages += 1
                         updateDownloadState(taskId) { $0.donePages = donePages }
-                        continue
-                    }
-
-                    var fetched: Data? = nil
-                    for attempt in 0..<3 {
-                        if Task.isCancelled { break }
-                        if let data = try? await api.fetchPageData(
-                            photoId: photo.id,
-                            imageName: imgName,
-                            scrambleId: photo.scrambleId
-                        ) {
-                            fetched = data
-                            break
-                        }
-                        if attempt < 2 {
-                            try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1)))
-                        }
-                    }
-
-                    if let data = fetched {
-                        try? data.write(to: destURL, options: .atomic)
-                        savedFiles.append(relPath)
                     } else {
-                        failedPages += 1
-                    }
-                    donePages += 1
-                    updateDownloadState(taskId) {
-                        $0.donePages = donePages
-                        $0.failedPages = failedPages
+                        pending.append((pIdx, imgName, relPath, destURL))
                     }
                 }
 
+                if !pending.isEmpty && !Task.isCancelled {
+                    var cursor = 0
+                    let maxConcurrent = 3
+                    await withTaskGroup(of: (Int, String?).self) { group in
+                        let initial = min(maxConcurrent, pending.count)
+                        for _ in 0..<initial {
+                            let item = pending[cursor]
+                            cursor += 1
+                            group.addTask {
+                                let saved = await Self.downloadOnePage(
+                                    api: apiClient,
+                                    photoId: photo.id,
+                                    imageName: item.imgName,
+                                    scrambleId: photo.scrambleId,
+                                    relPath: item.relPath,
+                                    destURL: item.destURL
+                                )
+                                return (item.idx, saved)
+                            }
+                        }
+
+                        for await (pIdx, savedRel) in group {
+                            if let savedRel {
+                                fileSlots[pIdx] = savedRel
+                            } else {
+                                failedPages += 1
+                            }
+                            donePages += 1
+                            updateDownloadState(taskId) {
+                                $0.donePages = donePages
+                                $0.failedPages = failedPages
+                            }
+                            if !Task.isCancelled && cursor < pending.count {
+                                let nextItem = pending[cursor]
+                                cursor += 1
+                                group.addTask {
+                                    let saved = await Self.downloadOnePage(
+                                        api: apiClient,
+                                        photoId: photo.id,
+                                        imageName: nextItem.imgName,
+                                        scrambleId: photo.scrambleId,
+                                        relPath: nextItem.relPath,
+                                        destURL: nextItem.destURL
+                                    )
+                                    return (nextItem.idx, saved)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let savedFiles = fileSlots.compactMap { $0 }
                 if !savedFiles.isEmpty {
                     existingChapters[ch.id] = DownloadedChapter(
                         id: ch.id,
@@ -290,6 +438,15 @@ final class LocalStore: ObservableObject {
                         index: ch.index,
                         files: savedFiles
                     )
+                    let sorted = existingChapters.values.sorted { $0.index < $1.index }
+                    state.downloads[album.id] = DownloadedAlbum(
+                        id: album.id,
+                        title: album.title,
+                        chapters: sorted,
+                        updatedAt: Date().timeIntervalSince1970
+                    )
+                    syncPublished()
+                    save()
                 }
             } catch {
                 updateDownloadState(taskId) {
@@ -301,24 +458,112 @@ final class LocalStore: ObservableObject {
             }
         }
 
-        let sorted = existingChapters.values.sorted { $0.index < $1.index }
-        if !sorted.isEmpty {
-            state.downloads[album.id] = DownloadedAlbum(
-                id: album.id,
-                title: album.title,
-                chapters: sorted,
-                updatedAt: Date().timeIntervalSince1970
-            )
-            syncPublished()
-            save()
-        }
-
         updateDownloadState(taskId) {
             if $0.status == .running {
                 $0.status = Task.isCancelled ? .cancelled : .done
             }
         }
         downloadTasks.removeValue(forKey: taskId)
+    }
+
+    nonisolated private static func downloadOnePage(
+        api: JMAPIClient,
+        photoId: String,
+        imageName: String,
+        scrambleId: Int,
+        relPath: String,
+        destURL: URL
+    ) async -> String? {
+        for attempt in 0..<3 {
+            if Task.isCancelled { return nil }
+            if let data = try? await api.fetchPageData(
+                photoId: photoId,
+                imageName: imageName,
+                scrambleId: scrambleId
+            ), data.count >= 512 {
+                try? data.write(to: destURL, options: .atomic)
+                if OfflineExportHelper.isValidImageFile(at: destURL) {
+                    return relPath
+                }
+                try? FileManager.default.removeItem(at: destURL)
+            }
+            if attempt < 2 {
+                try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1)))
+            }
+        }
+        return nil
+    }
+
+    func downloadedAlbumSizeBytes(id: String) async -> Int64 {
+        let albumDir = downloadsRoot.appendingPathComponent(id, isDirectory: true)
+        return await Task.detached(priority: .utility) { () -> Int64 in
+            let fm = FileManager.default
+            guard let enumerator = fm.enumerator(
+                at: albumDir,
+                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
+            ) else { return 0 }
+            var total: Int64 = 0
+            for case let url as URL in enumerator {
+                if let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                   vals.isRegularFile == true {
+                    total += Int64(vals.fileSize ?? 0)
+                }
+            }
+            return total
+        }.value
+    }
+
+    func verifyAndRepairDownloadedAlbum(id: String) async -> (total: Int, broken: Int, repaired: Int, failed: Int) {
+        guard let album = state.downloads[id] else {
+            return (0, 0, 0, 0)
+        }
+        let albumDir = downloadsRoot.appendingPathComponent(id, isDirectory: true)
+        var total = 0
+        var broken = 0
+        var repaired = 0
+        var failed = 0
+
+        for ch in album.chapters {
+            var brokenIndices: [Int] = []
+            for (pIdx, rel) in ch.files.enumerated() {
+                total += 1
+                let fileURL = albumDir.appendingPathComponent(rel)
+                if !OfflineExportHelper.isValidImageFile(at: fileURL) {
+                    broken += 1
+                    brokenIndices.append(pIdx)
+                }
+            }
+            if !brokenIndices.isEmpty {
+                guard let photo = try? await api.chapter(photoId: ch.id) else {
+                    failed += brokenIndices.count
+                    continue
+                }
+                for pIdx in brokenIndices {
+                    guard pIdx < photo.imageNames.count else {
+                        failed += 1
+                        continue
+                    }
+                    let imgName = photo.imageNames[pIdx]
+                    let destURL = albumDir.appendingPathComponent(ch.files[pIdx])
+                    if let data = try? await api.fetchPageData(
+                        photoId: photo.id,
+                        imageName: imgName,
+                        scrambleId: photo.scrambleId,
+                        forceRefresh: true
+                    ) {
+                        try? data.write(to: destURL, options: .atomic)
+                        if OfflineExportHelper.isValidImageFile(at: destURL) {
+                            repaired += 1
+                        } else {
+                            failed += 1
+                        }
+                    } else {
+                        failed += 1
+                    }
+                }
+            }
+        }
+        return (total, broken, repaired, failed)
     }
 
     private func updateDownloadState(_ taskId: String, _ mutate: (inout DownloadTaskState) -> Void) {
@@ -367,6 +612,69 @@ final class LocalStore: ObservableObject {
         await refreshCacheStats()
     }
 
+    /// 按 cacheLimitMB 自动淘汰磁盘缓存：先淘汰页图（跳过正在阅读的章节），再淘汰封面
+    func trimCacheIfNeeded(protectedPhotoId: String? = nil) async {
+        let limitMB = state.settings.cacheLimitMB
+        guard limitMB > 0 else { return }
+        let limitBytes = Int64(limitMB) * 1024 * 1024
+        let targetBytes = Int64(Double(limitBytes) * 0.85)
+        let root = cacheRoot
+
+        let didTrim = await Task.detached(priority: .utility) { () -> Bool in
+            let fm = FileManager.default
+            struct CachedEntry {
+                let url: URL
+                let size: Int64
+                let date: TimeInterval
+                let isCover: Bool
+            }
+
+            let pagesRoot = root.appendingPathComponent("pages", isDirectory: true)
+            let coversRoot = root.appendingPathComponent("covers", isDirectory: true)
+            var entries: [CachedEntry] = []
+            var totalBytes: Int64 = 0
+
+            func collect(from dir: URL, isCover: Bool) {
+                guard let enumerator = fm.enumerator(
+                    at: dir,
+                    includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentAccessDateKey, .contentModificationDateKey]
+                ) else { return }
+                for case let url as URL in enumerator {
+                    guard let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentAccessDateKey, .contentModificationDateKey]),
+                          vals.isRegularFile == true else { continue }
+                    let size = Int64(vals.fileSize ?? 0)
+                    totalBytes += size
+                    if !isCover, let protectedPhotoId, url.deletingLastPathComponent().lastPathComponent == protectedPhotoId {
+                        continue
+                    }
+                    let ts = (vals.contentAccessDate ?? vals.contentModificationDate ?? .distantPast).timeIntervalSince1970
+                    entries.append(CachedEntry(url: url, size: size, date: ts, isCover: isCover))
+                }
+            }
+
+            collect(from: pagesRoot, isCover: false)
+            collect(from: coversRoot, isCover: true)
+
+            guard totalBytes > limitBytes else { return false }
+
+            let sorted = entries.sorted { a, b in
+                if a.isCover != b.isCover { return !a.isCover }
+                return a.date < b.date
+            }
+            for item in sorted {
+                if totalBytes <= targetBytes { break }
+                if (try? fm.removeItem(at: item.url)) != nil {
+                    totalBytes -= item.size
+                }
+            }
+            return true
+        }.value
+
+        if didTrim {
+            await refreshCacheStats()
+        }
+    }
+
     // MARK: - Backup / Restore (兼容 Windows 桌面版 jmreader-backup-v1)
 
     func exportBackupData() throws -> Data {
@@ -393,18 +701,33 @@ final class LocalStore: ObservableObject {
                 "updated": v.updated,
             ]
         }
+        let bookmarkArr: [[String: Any]] = state.bookmarks.map { b in
+            [
+                "id": b.id,
+                "album_id": b.albumId,
+                "album_title": b.albumTitle,
+                "chapter_id": b.chapterId,
+                "chapter_index": b.chapterIndex,
+                "chapter_title": b.chapterTitle,
+                "page": b.page,
+                "created_at": b.createdAt,
+            ]
+        }
         let payload: [String: Any] = [
             "format": "jmreader-backup-v1",
             "exported_at": Date().timeIntervalSince1970,
             "favorites": favsDict,
             "history": histDict,
             "searches": state.searches,
+            "bookmarks": bookmarkArr,
             "settings": [
                 "theme": state.settings.theme.rawValue,
                 "reader_mode": state.settings.readerMode.rawValue,
                 "preload": state.settings.preloadPages,
                 "record_history": state.settings.recordHistory,
                 "cache_limit_mb": state.settings.cacheLimitMB,
+                "keep_screen_awake": state.settings.keepScreenAwake,
+                "dim_images_in_dark_mode": state.settings.dimImagesInDarkMode,
             ],
         ]
         return try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
@@ -417,7 +740,7 @@ final class LocalStore: ObservableObject {
         var favCount = 0
         if let favs = root["favorites"] as? [String: [String: Any]] {
             for (aid, row) in favs {
-                let added = (row["added"] as? Double) ?? Date().timeIntervalSince1970
+                let added = Self.numDouble(row["added"], default: Date().timeIntervalSince1970)
                 if let cur = state.favorites[aid], cur.added > added { continue }
                 state.favorites[aid] = FavoriteItem(
                     id: aid,
@@ -431,19 +754,19 @@ final class LocalStore: ObservableObject {
         var histCount = 0
         if let hist = root["history"] as? [String: [String: Any]] {
             for (aid, row) in hist {
-                let updated = (row["updated"] as? Double) ?? 0
+                let updated = Self.numDouble(row["updated"], default: 0)
                 if let cur = state.history[aid], cur.updated > updated { continue }
                 let source = (row["source"] as? String) ?? ""
                 if source == "local" { continue }
                 state.history[aid] = ReadingProgress(
                     id: aid,
                     title: (row["title"] as? String) ?? "",
-                    chapterIndex: (row["chapter_index"] as? Int) ?? 1,
+                    chapterIndex: Self.numInt(row["chapter_index"], default: 1),
                     chapterId: (row["chapter_id"] as? String) ?? "",
                     chapterTitle: (row["chapter_title"] as? String) ?? "",
-                    chapterTotal: (row["chapter_total"] as? Int) ?? 1,
-                    page: (row["page"] as? Int) ?? 1,
-                    count: (row["count"] as? Int) ?? 1,
+                    chapterTotal: Self.numInt(row["chapter_total"], default: 1),
+                    page: Self.numInt(row["page"], default: 1),
+                    count: Self.numInt(row["count"], default: 1),
                     updated: updated,
                     isLocal: false
                 )
@@ -452,17 +775,84 @@ final class LocalStore: ObservableObject {
         }
         var searchCount = 0
         if let kwList = root["searches"] as? [String] {
+            var merged: [String] = []
             for kw in kwList {
                 let s = kw.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !s.isEmpty && !state.searches.contains(s) {
-                    state.searches.append(s)
-                    searchCount += 1
+                if !s.isEmpty && !merged.contains(s) {
+                    merged.append(s)
+                    if !state.searches.contains(s) { searchCount += 1 }
                 }
             }
-            state.searches = Array(state.searches.prefix(12))
+            for s in state.searches where !merged.contains(s) {
+                merged.append(s)
+            }
+            state.searches = Array(merged.prefix(12))
+        }
+        if let bms = root["bookmarks"] as? [[String: Any]] {
+            for row in bms {
+                let bid = (row["id"] as? String) ?? UUID().uuidString
+                let albumId = (row["album_id"] as? String) ?? ""
+                let chapterId = (row["chapter_id"] as? String) ?? ""
+                let page = Self.numInt(row["page"], default: 1)
+                guard !albumId.isEmpty, !chapterId.isEmpty else { continue }
+                let exists = state.bookmarks.contains {
+                    $0.id == bid || ($0.albumId == albumId && $0.chapterId == chapterId && $0.page == page)
+                }
+                if !exists {
+                    state.bookmarks.append(BookmarkItem(
+                        id: bid,
+                        albumId: albumId,
+                        albumTitle: (row["album_title"] as? String) ?? "",
+                        chapterId: chapterId,
+                        chapterIndex: Self.numInt(row["chapter_index"], default: 1),
+                        chapterTitle: (row["chapter_title"] as? String) ?? "",
+                        page: page,
+                        createdAt: Self.numDouble(row["created_at"], default: Date().timeIntervalSince1970)
+                    ))
+                }
+            }
+        }
+        if let cfg = root["settings"] as? [String: Any] {
+            if let t = cfg["theme"] as? String, let parsed = ThemePreference(rawValue: t) {
+                state.settings.theme = parsed
+            }
+            if let rm = cfg["reader_mode"] as? String, let parsed = ReaderMode(rawValue: rm) {
+                state.settings.readerMode = parsed
+            }
+            if cfg["preload"] != nil {
+                state.settings.preloadPages = min(8, max(1, Self.numInt(cfg["preload"], default: state.settings.preloadPages)))
+            }
+            if let rh = cfg["record_history"] as? Bool {
+                state.settings.recordHistory = rh
+            }
+            if cfg["cache_limit_mb"] != nil {
+                state.settings.cacheLimitMB = max(0, Self.numInt(cfg["cache_limit_mb"], default: state.settings.cacheLimitMB))
+            }
+            if let ka = cfg["keep_screen_awake"] as? Bool {
+                state.settings.keepScreenAwake = ka
+            }
+            if let dim = cfg["dim_images_in_dark_mode"] as? Bool {
+                state.settings.dimImagesInDarkMode = dim
+            }
+            let updatedSettings = state.settings
+            Task { await api.updateSettings(updatedSettings) }
         }
         syncPublished()
         save()
         return (favCount, histCount, searchCount)
+    }
+
+    private static func numDouble(_ value: Any?, default fallback: Double) -> Double {
+        if let d = value as? Double { return d }
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String, let d = Double(s.trimmingCharacters(in: .whitespaces)) { return d }
+        return fallback
+    }
+
+    private static func numInt(_ value: Any?, default fallback: Int) -> Int {
+        if let i = value as? Int { return i }
+        if let n = value as? NSNumber { return n.intValue }
+        if let s = value as? String, let i = Int(s.trimmingCharacters(in: .whitespaces)) { return i }
+        return fallback
     }
 }

@@ -22,18 +22,27 @@ enum JMAPIError: LocalizedError {
 
 actor JMAPIClient {
     static let defaultAPIDomains = [
-        "www.cdnhjk.net",
-        "www.cdngwc.cc",
-        "www.cdngwc.club",
+        "www.cdnutc.club",
+        "www.cdnutc.cc",
         "www.cdngwc.net",
+        "www.cdngwc.club",
+        "www.cdnutc.me",
+        "www.cdnhjk.net",
     ]
 
     static let defaultImageDomains = [
-        "cdn-msp.jmapiproxy2.cc",
+        "cdn-msp.jmdanjonproxy.vip",
+        "cdn-msp2.jmdanjonproxy.vip",
+        "cdn-msp.jmdanjonproxy.xyz",
+        "cdn-msp.jmapiproxy3.cc",
         "cdn-msp.jmapiproxy1.cc",
-        "cdn-msp.jmapinodeudzn.net",
-        "cdn-msp3.jmapiproxy2.cc",
-        "cdn-msp2.jmapiproxy2.cc",
+        "cdn-msp.jmapiproxy2.cc",
+    ]
+
+    static let domainServerURLs = [
+        "https://rup4a04-c01.tos-ap-southeast-1.bytepluses.com/newsvr-2025.txt",
+        "https://rup4a04-c02.tos-cn-hongkong.bytepluses.com/newsvr-2025.txt",
+        "https://rup4a04-c03.tos-cn-beijing.bytepluses.com.cn/newsvr-2025.txt",
     ]
 
     private static let apiUserAgent =
@@ -41,10 +50,14 @@ actor JMAPIClient {
         "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/91.0.4472.114 Safari/537.36"
 
     private var settings: AppSettings
-    private var session: URLSession
+    private let session: URLSession
+    private var dynamicAPIDomains: [String] = []
     private var preferredAPIDomain: String?
+    private var preferredImageDomain: String?
     private var scrambleCache: [String: Int] = [:]
     private var photoCache: [String: PhotoDetail] = [:]
+    private var inFlightCovers: [String: Task<Data, Error>] = [:]
+    private var inFlightPages: [String: Task<Data, Error>] = [:]
     private let coverCacheDir: URL
     private let pageCacheDir: URL
 
@@ -58,13 +71,25 @@ actor JMAPIClient {
     }
 
     func updateSettings(_ newSettings: AppSettings) {
-        if newSettings.apiDomains != settings.apiDomains
-            || newSettings.imageDomains != settings.imageDomains {
-            self.settings = newSettings
+        if newSettings.apiDomains != settings.apiDomains {
             self.preferredAPIDomain = nil
-        } else {
-            self.settings = newSettings
         }
+        if newSettings.imageDomains != settings.imageDomains {
+            self.preferredImageDomain = nil
+        }
+        self.settings = newSettings
+    }
+
+    func setDynamicDomains(_ domains: [String]) {
+        var seen = Set<String>()
+        self.dynamicAPIDomains = domains.map { cleanDomain($0) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private func cleanDomain(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "https://", with: "")
+            .replacingOccurrences(of: "http://", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
     private static func makeSession() -> URLSession {
@@ -78,7 +103,15 @@ actor JMAPIClient {
 
     private func apiDomains() -> [String] {
         let custom = splitDomains(settings.apiDomains)
-        var list = custom.isEmpty ? Self.defaultAPIDomains : custom
+        var list: [String]
+        if !custom.isEmpty {
+            list = custom
+        } else if !dynamicAPIDomains.isEmpty {
+            var seen = Set<String>()
+            list = (dynamicAPIDomains + Self.defaultAPIDomains).filter { seen.insert($0).inserted }
+        } else {
+            list = Self.defaultAPIDomains
+        }
         if let preferred = preferredAPIDomain, let idx = list.firstIndex(of: preferred), idx > 0 {
             list.remove(at: idx)
             list.insert(preferred, at: 0)
@@ -88,7 +121,176 @@ actor JMAPIClient {
 
     private func imageDomains() -> [String] {
         let custom = splitDomains(settings.imageDomains)
-        return custom.isEmpty ? Self.defaultImageDomains : custom
+        var list = custom.isEmpty ? Self.defaultImageDomains : custom
+        if let preferred = preferredImageDomain, let idx = list.firstIndex(of: preferred), idx > 0 {
+            list.remove(at: idx)
+            list.insert(preferred, at: 0)
+        }
+        return list
+    }
+
+    func currentAPIDomains() -> [String] {
+        apiDomains()
+    }
+
+    func currentImageDomains() -> [String] {
+        imageDomains()
+    }
+
+    func currentPreferredAPIDomain() -> String? {
+        preferredAPIDomain ?? apiDomains().first
+    }
+
+    func currentPreferredImageDomain() -> String? {
+        preferredImageDomain ?? imageDomains().first
+    }
+
+    func selectAPIDomain(_ domain: String) {
+        let cleaned = cleanDomain(domain)
+        if !cleaned.isEmpty {
+            preferredAPIDomain = cleaned
+        }
+    }
+
+    func selectImageDomain(_ domain: String) {
+        let cleaned = cleanDomain(domain)
+        if !cleaned.isEmpty {
+            preferredImageDomain = cleaned
+        }
+    }
+
+    /// 从上游动态域名配置中心拉取并解密最新 API 域名列表
+    func refreshDynamicDomains() async throws -> [String] {
+        var lastError: Error = JMAPIError.allDomainsFailed("动态域名配置获取失败")
+        for urlStr in Self.domainServerURLs {
+            guard let url = URL(string: urlStr) else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 10
+            req.setValue(Self.apiUserAgent, forHTTPHeaderField: "User-Agent")
+            do {
+                let (data, resp) = try await session.data(for: req)
+                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    throw JMAPIError.badHTTPStatus((resp as? HTTPURLResponse)?.statusCode ?? 0)
+                }
+                guard let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+                    throw JMAPIError.missingData("动态域名返回为空")
+                }
+                let parsed = try JMCrypto.decryptDomainServerText(text)
+                if !parsed.isEmpty {
+                    setDynamicDomains(parsed)
+                    if let cur = preferredAPIDomain, !parsed.contains(cur) {
+                        preferredAPIDomain = parsed.first
+                    }
+                    return parsed
+                }
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    /// 并行测试所有 API 节点延迟并自动优选最快可用节点
+    func probeAPIDomains() async -> [DomainProbeResult] {
+        let candidates = apiDomains()
+        let urlSession = session
+        let ua = Self.apiUserAgent
+
+        let results = await withTaskGroup(of: DomainProbeResult.self) { group in
+            for domain in candidates {
+                group.addTask {
+                    let start = Date()
+                    var comps = URLComponents()
+                    comps.scheme = "https"
+                    comps.host = domain
+                    comps.path = "/categories/filter"
+                    comps.queryItems = [
+                        URLQueryItem(name: "page", value: "1"),
+                        URLQueryItem(name: "order", value: ""),
+                        URLQueryItem(name: "c", value: "0"),
+                        URLQueryItem(name: "o", value: "mv_w"),
+                    ]
+                    guard let url = comps.url else {
+                        return DomainProbeResult(domain: domain, isImage: false, latencyMs: nil, reachable: false)
+                    }
+                    let ts = Int(Date().timeIntervalSince1970)
+                    let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts)
+                    var req = URLRequest(url: url)
+                    req.timeoutInterval = 4.5
+                    req.setValue(ua, forHTTPHeaderField: "user-agent")
+                    req.setValue(token, forHTTPHeaderField: "token")
+                    req.setValue(tokenparam, forHTTPHeaderField: "tokenparam")
+                    do {
+                        let (_, resp) = try await urlSession.data(for: req)
+                        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        let ok = (200...299).contains(code)
+                        return DomainProbeResult(domain: domain, isImage: false, latencyMs: ok ? ms : nil, reachable: ok)
+                    } catch {
+                        return DomainProbeResult(domain: domain, isImage: false, latencyMs: nil, reachable: false)
+                    }
+                }
+            }
+            var arr: [DomainProbeResult] = []
+            for await r in group { arr.append(r) }
+            return arr
+        }
+
+        let sorted = results.sorted { a, b in
+            if a.reachable != b.reachable { return a.reachable }
+            return (a.latencyMs ?? Int.max) < (b.latencyMs ?? Int.max)
+        }
+        if let fastest = sorted.first, fastest.reachable {
+            preferredAPIDomain = fastest.domain
+        }
+        return sorted
+    }
+
+    /// 并行测试所有图片 CDN 延迟并自动优选最快节点
+    func probeImageDomains() async -> [DomainProbeResult] {
+        let candidates = imageDomains()
+        let urlSession = session
+        let ua = Self.apiUserAgent
+        let ref = "https://\(preferredAPIDomain ?? Self.defaultAPIDomains[0])/"
+
+        let results = await withTaskGroup(of: DomainProbeResult.self) { group in
+            for domain in candidates {
+                group.addTask {
+                    let start = Date()
+                    guard let url = URL(string: "https://\(domain)/media/albums/422866_3x4.jpg") else {
+                        return DomainProbeResult(domain: domain, isImage: true, latencyMs: nil, reachable: false)
+                    }
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "GET"
+                    req.timeoutInterval = 5.0
+                    req.setValue(ua, forHTTPHeaderField: "User-Agent")
+                    req.setValue(ref, forHTTPHeaderField: "Referer")
+                    req.setValue("com.JMComic3.app", forHTTPHeaderField: "X-Requested-With")
+                    req.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+                    do {
+                        let (data, resp) = try await urlSession.data(for: req)
+                        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                        let ms = Int(Date().timeIntervalSince(start) * 1000)
+                        let ok = (200...299).contains(code) && data.count > 1024
+                        return DomainProbeResult(domain: domain, isImage: true, latencyMs: ok ? ms : nil, reachable: ok)
+                    } catch {
+                        return DomainProbeResult(domain: domain, isImage: true, latencyMs: nil, reachable: false)
+                    }
+                }
+            }
+            var arr: [DomainProbeResult] = []
+            for await r in group { arr.append(r) }
+            return arr
+        }
+
+        let sorted = results.sorted { a, b in
+            if a.reachable != b.reachable { return a.reachable }
+            return (a.latencyMs ?? Int.max) < (b.latencyMs ?? Int.max)
+        }
+        if let fastest = sorted.first, fastest.reachable {
+            preferredImageDomain = fastest.domain
+        }
+        return sorted
     }
 
     private func splitDomains(_ raw: String) -> [String] {
@@ -189,10 +391,14 @@ actor JMAPIClient {
                 req.setValue(tokenparam, forHTTPHeaderField: "tokenparam")
 
                 let (data, resp) = try await session.data(for: req)
-                if let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                    preferredAPIDomain = domain
-                    return String(data: data, encoding: .utf8) ?? ""
+                guard let http = resp as? HTTPURLResponse else {
+                    throw JMAPIError.badHTTPStatus(0)
                 }
+                guard (200...299).contains(http.statusCode) else {
+                    throw JMAPIError.badHTTPStatus(http.statusCode)
+                }
+                preferredAPIDomain = domain
+                return String(data: data, encoding: .utf8) ?? ""
             } catch {
                 lastError = error
             }
@@ -411,14 +617,15 @@ actor JMAPIClient {
 
         var chapters: [ChapterItem] = []
         if let series = data["series"] as? [[String: Any]], !series.isEmpty {
-            for (idx, row) in series.enumerated() {
+            for row in series {
                 let cid = Self.asString(row["id"])
                 let ctitle = Self.asString(row["name"])
                 if !cid.isEmpty {
+                    let nextIndex = chapters.count + 1
                     chapters.append(ChapterItem(
                         id: cid,
-                        title: ctitle.isEmpty ? "第 \(idx + 1) 话" : ctitle,
-                        index: idx + 1
+                        title: ctitle.isEmpty ? "第 \(nextIndex) 话" : ctitle,
+                        index: nextIndex
                     ))
                 }
             }
@@ -493,12 +700,42 @@ actor JMAPIClient {
 
     // MARK: - Images (Cover & Descrambled Page)
 
+    private func makeImageRequest(url: URL) -> URLRequest {
+        var req = URLRequest(url: url)
+        let refDomain = preferredAPIDomain ?? Self.defaultAPIDomains[0]
+        req.setValue("https://\(refDomain)/", forHTTPHeaderField: "Referer")
+        req.setValue(Self.apiUserAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("com.JMComic3.app", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("image/avif,image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        return req
+    }
+
+    func clearCachedPage(photoId: String, imageName: String) {
+        let cachedFile = pageCacheDir
+            .appendingPathComponent(photoId, isDirectory: true)
+            .appendingPathComponent("\(imageName).decoded.jpg")
+        try? FileManager.default.removeItem(at: cachedFile)
+    }
+
     func fetchCoverData(albumId: String) async throws -> Data {
         let cachedURL = coverCacheDir.appendingPathComponent("\(albumId).jpg")
         if let existing = try? Data(contentsOf: cachedURL), existing.count > 1024 {
             return existing
         }
 
+        if let existingTask = inFlightCovers[albumId] {
+            return try await existingTask.value
+        }
+
+        let task = Task<Data, Error> {
+            try await self.performFetchCover(albumId: albumId, cachedURL: cachedURL)
+        }
+        inFlightCovers[albumId] = task
+        defer { inFlightCovers.removeValue(forKey: albumId) }
+        return try await task.value
+    }
+
+    private func performFetchCover(albumId: String, cachedURL: URL) async throws -> Data {
         let domains = imageDomains()
         var lastError: Error = JMAPIError.missingData("封面加载失败")
         for domain in domains {
@@ -506,16 +743,17 @@ actor JMAPIClient {
                 guard let url = URL(string: "https://\(domain)/media/albums/\(albumId)\(suffix).jpg") else {
                     continue
                 }
-                var req = URLRequest(url: url)
-                req.setValue("https://www.cdnhjk.net/", forHTTPHeaderField: "Referer")
-                req.setValue(Self.apiUserAgent, forHTTPHeaderField: "User-Agent")
+                let req = makeImageRequest(url: url)
                 do {
                     let (data, resp) = try await session.data(for: req)
                     if let http = resp as? HTTPURLResponse,
                        (200...299).contains(http.statusCode),
                        data.count > 2048 {
+                        preferredImageDomain = domain
                         try? data.write(to: cachedURL, options: .atomic)
                         return data
+                    } else if let http = resp as? HTTPURLResponse {
+                        lastError = JMAPIError.badHTTPStatus(http.statusCode)
                     }
                 } catch {
                     lastError = error
@@ -525,38 +763,73 @@ actor JMAPIClient {
         throw lastError
     }
 
-    func fetchPageData(photoId: String, imageName: String, scrambleId: Int) async throws -> Data {
+    func fetchPageData(
+        photoId: String,
+        imageName: String,
+        scrambleId: Int,
+        forceRefresh: Bool = false
+    ) async throws -> Data {
         let chapterDir = pageCacheDir.appendingPathComponent(photoId, isDirectory: true)
         let cachedFile = chapterDir.appendingPathComponent("\(imageName).decoded.jpg")
-        if let existing = try? Data(contentsOf: cachedFile), existing.count > 1024 {
+        if forceRefresh {
+            try? FileManager.default.removeItem(at: cachedFile)
+        } else if let existing = try? Data(contentsOf: cachedFile), existing.count > 1024 {
             return existing
+        }
+
+        let key = "\(photoId)/\(imageName)"
+        if !forceRefresh, let existingTask = inFlightPages[key] {
+            return try await existingTask.value
         }
 
         try? FileManager.default.createDirectory(at: chapterDir, withIntermediateDirectories: true)
 
+        let task = Task<Data, Error> {
+            try await self.performFetchPage(
+                photoId: photoId,
+                imageName: imageName,
+                scrambleId: scrambleId,
+                cachedFile: cachedFile
+            )
+        }
+        inFlightPages[key] = task
+        defer { inFlightPages.removeValue(forKey: key) }
+        return try await task.value
+    }
+
+    private func performFetchPage(
+        photoId: String,
+        imageName: String,
+        scrambleId: Int,
+        cachedFile: URL
+    ) async throws -> Data {
         let domains = imageDomains()
         var lastError: Error = JMAPIError.missingData("页图加载失败")
+        let encodedName = imageName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? imageName
 
         for domain in domains {
-            guard let url = URL(string: "https://\(domain)/media/photos/\(photoId)/\(imageName)") else {
+            guard let url = URL(string: "https://\(domain)/media/photos/\(photoId)/\(encodedName)") else {
                 continue
             }
-            var req = URLRequest(url: url)
-            req.setValue("https://www.cdnhjk.net/", forHTTPHeaderField: "Referer")
-            req.setValue(Self.apiUserAgent, forHTTPHeaderField: "User-Agent")
+            let req = makeImageRequest(url: url)
             do {
                 let (rawData, resp) = try await session.data(for: req)
                 if let http = resp as? HTTPURLResponse,
                    (200...299).contains(http.statusCode),
                    rawData.count > 512 {
-                    let decoded = ImageDescrambler.descramble(
-                        imageData: rawData,
-                        photoId: photoId,
-                        scrambleId: scrambleId,
-                        filename: imageName
-                    )
+                    preferredImageDomain = domain
+                    let decoded = await Task.detached(priority: .userInitiated) {
+                        ImageDescrambler.descramble(
+                            imageData: rawData,
+                            photoId: photoId,
+                            scrambleId: scrambleId,
+                            filename: imageName
+                        )
+                    }.value
                     try? decoded.write(to: cachedFile, options: .atomic)
                     return decoded
+                } else if let http = resp as? HTTPURLResponse {
+                    lastError = JMAPIError.badHTTPStatus(http.statusCode)
                 }
             } catch {
                 lastError = error

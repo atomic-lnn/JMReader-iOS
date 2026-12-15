@@ -71,7 +71,7 @@ enum JMComicCategory: String, CaseIterable, Identifiable, Codable {
     case hanman = "hanman"
     case meiman = "meiman"
     case threeD = "3D"
-    case cosplay = "doujin_cosplay"
+    case cosplay = "another_cosplay"
     case another = "another"
 
     var id: String { rawValue }
@@ -94,6 +94,8 @@ enum JMComicCategory: String, CaseIterable, Identifiable, Codable {
 enum SearchOrder: String, CaseIterable, Identifiable, Codable {
     case latest = "mr"
     case likes = "tf"
+    case views = "mv"
+    case pictures = "mp"
     case favoriteFirst = "fav"
 
     var id: String { rawValue }
@@ -102,6 +104,8 @@ enum SearchOrder: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .latest: return "最新"
         case .likes: return "点心最多"
+        case .views: return "最多浏览"
+        case .pictures: return "最多图片"
         case .favoriteFirst: return "收藏优先"
         }
     }
@@ -288,6 +292,25 @@ struct DownloadTaskState: Identifiable {
     var errorMessage: String
 }
 
+struct DomainProbeResult: Identifiable, Hashable {
+    let domain: String
+    let isImage: Bool
+    let latencyMs: Int?
+    let reachable: Bool
+    var id: String { "\(isImage ? "img" : "api"):\(domain)" }
+}
+
+struct BookmarkItem: Identifiable, Codable, Hashable {
+    let id: String
+    let albumId: String
+    let albumTitle: String
+    let chapterId: String
+    let chapterIndex: Int
+    let chapterTitle: String
+    let page: Int
+    let createdAt: Double
+}
+
 struct AppSettings: Codable, Equatable {
     var theme: ThemePreference = .light
     var readerMode: ReaderMode = .scroll
@@ -299,6 +322,11 @@ struct AppSettings: Codable, Equatable {
     var cacheLimitMB: Int = 1024
     var apiDomains: String = ""
     var imageDomains: String = ""
+    var keepScreenAwake: Bool = true
+    var dimImagesInDarkMode: Bool = false
+    var autoRefreshDomains: Bool = true
+    var enableAppLock: Bool = false
+    var clipboardCodeDetect: Bool = true
 
     init() {}
 
@@ -315,6 +343,11 @@ struct AppSettings: Codable, Equatable {
         cacheLimitMB = try c.decodeIfPresent(Int.self, forKey: .cacheLimitMB) ?? 1024
         apiDomains = try c.decodeIfPresent(String.self, forKey: .apiDomains) ?? ""
         imageDomains = try c.decodeIfPresent(String.self, forKey: .imageDomains) ?? ""
+        keepScreenAwake = try c.decodeIfPresent(Bool.self, forKey: .keepScreenAwake) ?? true
+        dimImagesInDarkMode = try c.decodeIfPresent(Bool.self, forKey: .dimImagesInDarkMode) ?? false
+        autoRefreshDomains = try c.decodeIfPresent(Bool.self, forKey: .autoRefreshDomains) ?? true
+        enableAppLock = try c.decodeIfPresent(Bool.self, forKey: .enableAppLock) ?? false
+        clipboardCodeDetect = try c.decodeIfPresent(Bool.self, forKey: .clipboardCodeDetect) ?? true
     }
 }
 
@@ -324,4 +357,21 @@ struct PersistedState: Codable {
     var history: [String: ReadingProgress] = [:]
     var searches: [String] = []
     var downloads: [String: DownloadedAlbum] = [:]
+    var bookmarks: [BookmarkItem] = []
+    var cachedAPIDomains: [String] = []
+    var domainsUpdatedAt: Double = 0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+        favorites = try c.decodeIfPresent([String: FavoriteItem].self, forKey: .favorites) ?? [:]
+        history = try c.decodeIfPresent([String: ReadingProgress].self, forKey: .history) ?? [:]
+        searches = try c.decodeIfPresent([String].self, forKey: .searches) ?? []
+        downloads = try c.decodeIfPresent([String: DownloadedAlbum].self, forKey: .downloads) ?? [:]
+        bookmarks = try c.decodeIfPresent([BookmarkItem].self, forKey: .bookmarks) ?? []
+        cachedAPIDomains = try c.decodeIfPresent([String].self, forKey: .cachedAPIDomains) ?? []
+        domainsUpdatedAt = try c.decodeIfPresent(Double.self, forKey: .domainsUpdatedAt) ?? 0
+    }
 }

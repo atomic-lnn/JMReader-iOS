@@ -17,10 +17,11 @@ enum JMCryptoError: LocalizedError {
 }
 
 enum JMCrypto {
-    static let defaultAppVersion = "2.1.12"
+    static let defaultAppVersion = "2.1.15"
     static let tokenSecret = "185Hcomic3PAPP7R"
     static let scrambleTokenSecret = "18comicAPPContent"
     static let dataSecret = "185Hcomic3PAPP7R"
+    static let domainServerSecret = "diosfjckwpqpdfjkvnqQjsik"
 
     static func md5Hex(_ text: String) -> String {
         let digest = Insecure.MD5.hash(data: Data(text.utf8))
@@ -46,6 +47,36 @@ enum JMCrypto {
         timestamp: Int,
         secret: String = dataSecret
     ) throws -> Data {
+        try decryptBase64(base64String, keySource: "\(timestamp)\(secret)")
+    }
+
+    /// 解密云端动态域名配置文本（对应 newsvr-2025.txt）
+    static func decryptDomainServerText(_ rawText: String) throws -> [String] {
+        var cleaned = rawText
+        while let first = cleaned.first, !first.isASCII {
+            cleaned.removeFirst()
+        }
+        let plainData = try decryptBase64(cleaned, keySource: domainServerSecret)
+        guard let obj = try JSONSerialization.jsonObject(with: plainData) as? [String: Any],
+              let servers = obj["Server"] as? [String] else {
+            return []
+        }
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in servers {
+            let domain = raw
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "https://", with: "")
+                .replacingOccurrences(of: "http://", with: "")
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if !domain.isEmpty && seen.insert(domain).inserted {
+                result.append(domain)
+            }
+        }
+        return result
+    }
+
+    private static func decryptBase64(_ base64String: String, keySource: String) throws -> Data {
         let cleaned = base64String
             .replacingOccurrences(of: "\n", with: "")
             .replacingOccurrences(of: "\r", with: "")
@@ -55,7 +86,7 @@ enum JMCrypto {
             throw JMCryptoError.invalidBase64
         }
 
-        let keyData = Data(md5Hex("\(timestamp)\(secret)").utf8)
+        let keyData = Data(md5Hex(keySource).utf8)
         let bufferSize = encrypted.count + kCCBlockSizeAES128
         var output = Data(count: bufferSize)
         var numBytesDecrypted: size_t = 0

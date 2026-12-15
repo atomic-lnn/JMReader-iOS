@@ -54,5 +54,7 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>用于解锁禁漫阅读器应用锁以保护隐私</string>
 </dict>
 </plist>

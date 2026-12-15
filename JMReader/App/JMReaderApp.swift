@@ -1,14 +1,129 @@
+import LocalAuthentication
 import SwiftUI
+import UIKit
+
+private struct IdentifiableAlbumID: Identifiable {
+    let id: String
+}
 
 @main
 struct JMReaderApp: App {
     @StateObject private var store = LocalStore()
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var isLocked = false
+    @State private var isPrivacyCovered = false
+    @State private var isAuthenticating = false
+    @State private var clipboardPromptCode: String?
+    @State private var lastPasteboardChangeCount = -1
 
     var body: some Scene {
         WindowGroup {
-            MainTabView()
-                .environmentObject(store)
-                .preferredColorScheme(preferredScheme)
+            ZStack {
+                MainTabView(clipboardCode: $clipboardPromptCode)
+                    .environmentObject(store)
+                    .preferredColorScheme(preferredScheme)
+
+                if isLocked || isPrivacyCovered {
+                    ZStack {
+                        Rectangle()
+                            .fill(.ultraThinMaterial)
+                            .ignoresSafeArea()
+
+                        if isLocked {
+                            VStack(spacing: 16) {
+                                Image(systemName: "lock.shield.fill")
+                                    .font(.system(size: 46))
+                                    .foregroundStyle(.primary)
+                                Text("禁漫阅读器已锁定")
+                                    .font(.headline)
+                                Button("点击解锁") {
+                                    authenticate()
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .onAppear {
+                if store.settings.enableAppLock {
+                    isLocked = true
+                    authenticate()
+                } else {
+                    checkClipboardForJMCode()
+                }
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase != .active {
+                    store.flushSave()
+                    if store.settings.enableAppLock {
+                        isPrivacyCovered = true
+                        if phase == .background {
+                            isLocked = true
+                        }
+                    }
+                } else {
+                    isPrivacyCovered = false
+                    if isLocked {
+                        authenticate()
+                    } else {
+                        checkClipboardForJMCode()
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func authenticate() {
+        guard !isAuthenticating else { return }
+        isAuthenticating = true
+        let ctx = LAContext()
+        var err: NSError?
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
+            isAuthenticating = false
+            isLocked = false
+            return
+        }
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "解锁禁漫阅读器以继续阅读") { success, _ in
+            Task { @MainActor in
+                isAuthenticating = false
+                if success {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        isLocked = false
+                    }
+                    checkClipboardForJMCode()
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func checkClipboardForJMCode() {
+        guard store.settings.clipboardCodeDetect else { return }
+        let pb = UIPasteboard.general
+        let changeCount = pb.changeCount
+        guard changeCount != lastPasteboardChangeCount else { return }
+        lastPasteboardChangeCount = changeCount
+
+        pb.detectPatterns(for: [.number]) { result in
+            guard case .success(let patterns) = result, patterns.contains(.number) else { return }
+            Task { @MainActor in
+                guard let text = UIPasteboard.general.string else { return }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.count <= 40,
+                      let regex = try? NSRegularExpression(pattern: #"(?:^|[^0-9])(?:JM|jm)?(\d{5,7})(?:$|[^0-9])"#),
+                      let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+                      let range = Range(match.range(at: 1), in: trimmed) else {
+                    return
+                }
+                let code = String(trimmed[range])
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    clipboardPromptCode = code
+                }
+            }
         }
     }
 
@@ -32,9 +147,12 @@ struct MainTabView: View {
     @EnvironmentObject private var store: LocalStore
     @Environment(\.colorScheme) private var scheme
 
+    @Binding var clipboardCode: String?
+
     @State private var selectedTab: AppTab = .home
     @State private var pendingSearchKeyword = ""
     @State private var hideFloatingDock = false
+    @State private var quickJumpAlbum: IdentifiableAlbumID?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -55,6 +173,44 @@ struct MainTabView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if let code = clipboardCode {
+                VStack {
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc.on.clipboard")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(AppTheme.text(scheme))
+                        Text("检测到车号 JM\(code)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(AppTheme.text(scheme))
+                        Spacer()
+                        Button("直达") {
+                            clipboardCode = nil
+                            quickJumpAlbum = IdentifiableAlbumID(id: code)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(AppTheme.accentForeground(scheme))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(AppTheme.accent(scheme)))
+
+                        Button {
+                            withAnimation { clipboardCode = nil }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(AppTheme.textDim(scheme))
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .liquidGlassPill(scheme)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             if !hideFloatingDock {
                 // 底部滚动边缘模糊 + 栞间标志性「悬浮玻璃三键胶囊 + 独立搜索圆钮」
@@ -111,6 +267,15 @@ struct MainTabView: View {
             }
         }
         .tint(AppTheme.accent(scheme))
+        .sheet(item: $quickJumpAlbum) { item in
+            NavigationStack {
+                AlbumDetailView(albumId: item.id, onTagSearch: { kw in
+                    quickJumpAlbum = nil
+                    jumpToSearch(kw)
+                })
+                .environmentObject(store)
+            }
+        }
     }
 
     private func dockTabButton(tab: AppTab, title: String, icon: String, activeIcon: String) -> some View {

@@ -69,6 +69,9 @@ struct SearchView: View {
                                 query = ""
                                 activeKeyword = ""
                                 items = []
+                                page = 1
+                                total = 0
+                                isLoading = false
                                 errorMessage = nil
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
@@ -197,7 +200,7 @@ struct SearchView: View {
                                     .font(.caption)
                                     .foregroundColor(AppTheme.textDim(scheme))
                                 Spacer()
-                                if !isBrowsingCategory {
+                                if !isBrowsingCategory && ChineseTextHelper.searchVariants(for: activeKeyword).count > 1 {
                                     Text("简繁已自动合并")
                                         .font(.caption2)
                                         .foregroundColor(AppTheme.textDim(scheme))
@@ -264,6 +267,9 @@ struct SearchView: View {
             }
             .navigationDestination(for: String.self) { aid in
                 AlbumDetailView(albumId: aid, onTagSearch: onTagSearch)
+            }
+            .onAppear {
+                hideDock = !navPath.isEmpty
             }
         }
     }

@@ -213,6 +213,9 @@ struct HomeView: View {
                     hideDock = !path.isEmpty
                 }
             }
+            .onAppear {
+                hideDock = !navPath.isEmpty
+            }
             .task {
                 if items.isEmpty {
                     await load(reset: true)

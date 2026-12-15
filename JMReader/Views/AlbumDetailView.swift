@@ -365,7 +365,8 @@ struct AlbumDetailView: View {
                                             }
                                         } else {
                                             let startPage = isCurrent ? max(1, progress?.page ?? 1) : 1
-                                            readerLaunch = .online(detail, chapterIndex: ch.index - 1, page: startPage)
+                                            let arrIdx = detail.chapters.firstIndex(where: { $0.id == ch.id }) ?? 0
+                                            readerLaunch = .online(detail, chapterIndex: arrIdx, page: startPage)
                                         }
                                     } label: {
                                         HStack(spacing: 12) {
@@ -459,7 +460,8 @@ struct AlbumDetailView: View {
                         Spacer(minLength: 8)
                         Button {
                             if let progress {
-                                let idx = max(0, min(progress.chapterIndex - 1, detail.chapters.count - 1))
+                                let idx = detail.chapters.firstIndex(where: { $0.id == progress.chapterId })
+                                    ?? max(0, min(progress.chapterIndex - 1, detail.chapters.count - 1))
                                 readerLaunch = .online(detail, chapterIndex: idx, page: max(1, progress.page))
                             } else {
                                 readerLaunch = .online(detail, chapterIndex: 0, page: 1)

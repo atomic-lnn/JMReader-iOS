@@ -1,4 +1,20 @@
 import SwiftUI
+import UIKit
+
+private struct IdentifiableShareURL: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
 
 struct LibraryView: View {
     enum Tab: String, CaseIterable, Identifiable {
@@ -21,6 +37,9 @@ struct LibraryView: View {
     @State private var filterText = ""
     @State private var showingFilterBar = false
     @State private var readerLaunch: ReaderLaunchConfig?
+    @State private var shareItem: IdentifiableShareURL?
+    @State private var libraryAlert: String?
+    @State private var isBusyOfflineTask = false
 
     private var columns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -132,6 +151,20 @@ struct LibraryView: View {
             .fullScreenCover(item: $readerLaunch) { cfg in
                 ReaderView(config: cfg)
                     .environmentObject(store)
+            }
+            .sheet(item: $shareItem) { item in
+                ShareSheet(items: [item.url])
+            }
+            .alert("提示", isPresented: Binding(
+                get: { libraryAlert != nil },
+                set: { if !$0 { libraryAlert = nil } }
+            )) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text(libraryAlert ?? "")
+            }
+            .onAppear {
+                hideDock = !navPath.isEmpty
             }
         }
     }
@@ -337,9 +370,7 @@ struct LibraryView: View {
                                 return Double(hist.page) / Double(hist.count)
                             }()
                             Button {
-                                let chIdx = max(0, min((hist?.chapterIndex ?? 1) - 1, max(0, album.chapters.count - 1)))
-                                let pg = max(1, hist?.page ?? 1)
-                                readerLaunch = .offline(album, chapterIndex: chIdx, page: pg)
+                                readerLaunch = offlineLaunch(for: album, hist: hist)
                             } label: {
                                 AlbumCardView(
                                     albumId: album.id,
@@ -352,6 +383,43 @@ struct LibraryView: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                Button {
+                                    Task {
+                                        guard !isBusyOfflineTask else { return }
+                                        isBusyOfflineTask = true
+                                        let stats = await store.verifyAndRepairDownloadedAlbum(id: album.id)
+                                        isBusyOfflineTask = false
+                                        if stats.broken == 0 {
+                                            libraryAlert = "《\(album.title)》共 \(stats.total) 页，全部完好无缺。"
+                                        } else {
+                                            libraryAlert = "共检查 \(stats.total) 页，发现 \(stats.broken) 页损坏，已成功补下 \(stats.repaired) 页" +
+                                                (stats.failed > 0 ? "，仍有 \(stats.failed) 页失败。" : "。")
+                                        }
+                                    }
+                                } label: {
+                                    Label("检查完整性并补下坏页", systemImage: "checkmark.shield")
+                                }
+
+                                Button {
+                                    Task {
+                                        guard !isBusyOfflineTask else { return }
+                                        isBusyOfflineTask = true
+                                        do {
+                                            let url = try await OfflineExportHelper.exportPDF(
+                                                album: album,
+                                                downloadsRoot: store.downloadsRoot
+                                            )
+                                            isBusyOfflineTask = false
+                                            shareItem = IdentifiableShareURL(url: url)
+                                        } catch {
+                                            isBusyOfflineTask = false
+                                            libraryAlert = "PDF 导出失败：\(error.localizedDescription)"
+                                        }
+                                    }
+                                } label: {
+                                    Label("导出为 PDF", systemImage: "doc.richtext")
+                                }
+
                                 Button(role: .destructive) {
                                     store.deleteDownloadedAlbum(id: album.id)
                                 } label: {
@@ -368,6 +436,15 @@ struct LibraryView: View {
         }
     }
 
+    private func offlineLaunch(for album: DownloadedAlbum, hist: ReadingProgress?) -> ReaderLaunchConfig {
+        if let hist,
+           let i = album.chapters.firstIndex(where: { $0.id == hist.chapterId })
+                ?? album.chapters.firstIndex(where: { $0.index == hist.chapterIndex }) {
+            return .offline(album, chapterIndex: i, page: max(1, hist.page))
+        }
+        return .offline(album, chapterIndex: 0, page: 1)
+    }
+
     // MARK: - Downloads Queue
 
     private var downloadsContent: some View {
@@ -376,6 +453,18 @@ struct LibraryView: View {
                 emptyView(icon: "tray", title: "当前没有下载任务", hint: "在作品详情页点击下载后可在这里查看实时进度")
             } else {
                 ScrollView {
+                    if store.activeDownloads.contains(where: { $0.status != .running }) {
+                        HStack {
+                            Spacer()
+                            Button("清除已完成") {
+                                store.clearFinishedDownloads()
+                            }
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(AppTheme.textDim(scheme))
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 6)
+                    }
                     LazyVStack(spacing: 10) {
                         ForEach(store.activeDownloads) { job in
                             VStack(alignment: .leading, spacing: 8) {
