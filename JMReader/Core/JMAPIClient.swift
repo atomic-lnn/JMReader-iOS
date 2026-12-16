@@ -434,8 +434,18 @@ actor JMAPIClient {
                     throw JMAPIError.badHTTPStatus(0)
                 }
                 guard (200...299).contains(http.statusCode) else {
+                    let serverErrMsg: String = {
+                        guard let errRoot = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
+                        return Self.asString(errRoot["errorMsg"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }()
                     if http.statusCode == 401 {
-                        throw JMAPIError.authRequired("登录状态已过期，请重新登录")
+                        if path == "/login" {
+                            throw JMAPIError.apiBusinessError(401, serverErrMsg.isEmpty ? "账号或密码错误" : serverErrMsg)
+                        }
+                        throw JMAPIError.authRequired(serverErrMsg.isEmpty ? "登录状态已过期，请重新登录" : serverErrMsg)
+                    }
+                    if !serverErrMsg.isEmpty {
+                        throw JMAPIError.apiBusinessError(http.statusCode, serverErrMsg)
                     }
                     throw JMAPIError.badHTTPStatus(http.statusCode)
                 }
@@ -481,6 +491,10 @@ actor JMAPIClient {
                 lastError = error
                 continue
             }
+        }
+        if let urlErr = lastError as? URLError,
+           urlErr.code == .secureConnectionFailed || urlErr.code == .serverCertificateUntrusted || urlErr.code == .cannotConnectToHost {
+            throw JMAPIError.allDomainsFailed("\(lastError.localizedDescription)（请确认已开启代理/VPN 并放行禁漫域名，或在「我的 → 线路测速」检查连通性）")
         }
         throw JMAPIError.allDomainsFailed(lastError.localizedDescription)
     }

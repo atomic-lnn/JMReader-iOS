@@ -56,7 +56,8 @@ struct LoginSheetView: View {
 
                         if mode == .password {
                             VStack(spacing: 12) {
-                                TextField("禁漫账号 / 邮箱", text: $username)
+                                TextField("禁漫用户名（非邮箱请优先填用户名）", text: $username)
+                                    .foregroundColor(AppTheme.text(scheme))
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .padding(.horizontal, 14)
@@ -74,6 +75,7 @@ struct LoginSheetView: View {
                                             SecureField("密码", text: $password)
                                         }
                                     }
+                                    .foregroundColor(AppTheme.text(scheme))
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
 
