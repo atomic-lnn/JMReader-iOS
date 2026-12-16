@@ -11,6 +11,9 @@ final class LocalStore: ObservableObject {
     @Published var downloadedAlbums: [DownloadedAlbum] = []
     @Published var activeDownloads: [DownloadTaskState] = []
     @Published var bookmarks: [BookmarkItem] = []
+    @Published var userProfile: JMUserProfile? = nil
+    @Published var cloudFavoriteIds: Set<String> = []
+    @Published var cloudFolders: [JMFavoriteFolder] = []
     @Published var lastDomainRefreshDate: Date? = nil
     @Published var cacheSizeBytes: Int64 = 0
     @Published var cacheFileCount: Int = 0
@@ -45,6 +48,32 @@ final class LocalStore: ObservableObject {
             initialSettings = decoded.settings
         }
         self.api = JMAPIClient(settings: initialSettings, cacheRoot: cacheRoot)
+        if let creds = KeychainStore.load(), !creds.avs.isEmpty {
+            if state.userProfile == nil {
+                state.userProfile = JMUserProfile(
+                    uid: "",
+                    username: "已登录用户",
+                    nickname: "已登录用户",
+                    email: "",
+                    photo: "",
+                    level: 0,
+                    levelName: "",
+                    coin: 0,
+                    exp: "",
+                    nextLevelExp: 0,
+                    expPercent: 0,
+                    albumFavorites: 0,
+                    albumFavoritesMax: 0,
+                    loggedInAt: Date().timeIntervalSince1970,
+                    isAVSOnly: creds.jwtToken == nil
+                )
+            }
+            let avs = creds.avs
+            let jwt = creds.jwtToken
+            Task { await api.setAuth(avs: avs, jwtToken: jwt) }
+        } else if state.userProfile != nil {
+            state.userProfile = nil
+        }
         if !state.cachedAPIDomains.isEmpty {
             let cached = state.cachedAPIDomains
             Task { await api.setDynamicDomains(cached) }
@@ -70,6 +99,92 @@ final class LocalStore: ObservableObject {
         searches = state.searches
         downloadedAlbums = state.downloads.values.sorted { $0.updatedAt > $1.updatedAt }
         bookmarks = state.bookmarks.sorted { $0.createdAt > $1.createdAt }
+        userProfile = state.userProfile
+    }
+
+    // MARK: - Official JM Account Auth
+
+    var isLoggedIn: Bool {
+        userProfile != nil
+    }
+
+    @discardableResult
+    func login(username: String, password: String) async throws -> JMUserProfile {
+        let res = try await api.login(username: username, password: password)
+        KeychainStore.save(JMAuthCredentials(avs: res.avs, jwtToken: res.jwtToken))
+        state.userProfile = res.profile
+        userProfile = res.profile
+        save()
+        Task { await refreshCloudFolders() }
+        return res.profile
+    }
+
+    @discardableResult
+    func loginWithAVS(_ rawAVS: String) async throws -> JMUserProfile {
+        let res = try await api.loginWithAVS(rawAVS)
+        KeychainStore.save(JMAuthCredentials(avs: res.avs, jwtToken: nil))
+        state.userProfile = res.profile
+        userProfile = res.profile
+        save()
+        Task { await refreshCloudFolders() }
+        return res.profile
+    }
+
+    func logout() {
+        KeychainStore.clear()
+        state.userProfile = nil
+        userProfile = nil
+        cloudFavoriteIds.removeAll()
+        cloudFolders.removeAll()
+        save()
+        Task { await api.clearAuth() }
+    }
+
+    func dailyCheckin() async throws -> JMDailyCheckinResult {
+        guard let profile = userProfile else {
+            throw JMAPIError.authRequired("请先登录禁漫账号")
+        }
+        return try await api.dailyCheckin(userId: profile.uid)
+    }
+
+    func refreshCloudFolders() async {
+        guard isLoggedIn else { return }
+        if let page = try? await api.favoriteFolder(page: 1, folderId: "0", order: .favoriteTime) {
+            cloudFolders = page.folders
+            cloudFavoriteIds.formUnion(page.items.map(\.id))
+        }
+    }
+
+    func toggleCloudFavorite(albumId: String) async throws -> (added: Bool, message: String) {
+        let res = try await api.toggleCloudFavorite(albumId: albumId)
+        if res.added {
+            cloudFavoriteIds.insert(albumId)
+        } else {
+            cloudFavoriteIds.remove(albumId)
+        }
+        return res
+    }
+
+    @discardableResult
+    func mergeCloudFavoritesIntoLocal(_ items: [AlbumSummary]) -> Int {
+        var addedCount = 0
+        let now = Date().timeIntervalSince1970
+        for item in items {
+            if state.favorites[item.id] == nil {
+                state.favorites[item.id] = FavoriteItem(
+                    id: item.id,
+                    title: item.title,
+                    authors: item.author.isEmpty ? [] : [item.author],
+                    added: now
+                )
+                addedCount += 1
+            }
+        }
+        if addedCount > 0 {
+            syncPublished()
+            save()
+        }
+        return addedCount
     }
 
     private func save() {

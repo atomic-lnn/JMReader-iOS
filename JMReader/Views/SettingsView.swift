@@ -12,6 +12,9 @@ struct SettingsView: View {
     @State private var backupDoc = BackupDocument()
     @State private var alertMessage: String?
     @State private var showingDomainProbe = false
+    @State private var showingLoginSheet = false
+    @State private var showingLogoutConfirm = false
+    @State private var isCheckingIn = false
     @State private var isRefreshingDomains = false
     @State private var isCheckingUpdate = false
 
@@ -25,6 +28,108 @@ struct SettingsView: View {
                 AppTheme.ambientBackground(scheme)
 
                 Form {
+                Section("禁漫官方账号") {
+                    if let user = store.userProfile {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .fill(AppTheme.accent(scheme))
+                                    .frame(width: 44, height: 44)
+                                    .overlay(
+                                        Text(String(user.displayName.prefix(1)).uppercased())
+                                            .font(.headline.weight(.bold))
+                                            .foregroundColor(AppTheme.accentForeground(scheme))
+                                    )
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(user.displayName)
+                                            .font(.headline)
+                                            .foregroundColor(AppTheme.text(scheme))
+                                        if user.level > 0 {
+                                            Text("Lv.\(user.level)")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundColor(AppTheme.accentForeground(scheme))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                                        }
+                                    }
+                                    Text(accountSubtitle(user))
+                                        .font(.caption)
+                                        .foregroundColor(AppTheme.textDim(scheme))
+                                }
+                                Spacer()
+                            }
+
+                            if !user.isAVSOnly && (user.coin > 0 || user.albumFavoritesMax > 0) {
+                                HStack(spacing: 14) {
+                                    Text("J币 \(user.coin)")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundColor(AppTheme.textDim(scheme))
+                                    if user.albumFavoritesMax > 0 {
+                                        Text("云端收藏 \(user.albumFavorites)/\(user.albumFavoritesMax)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundColor(AppTheme.textDim(scheme))
+                                    }
+                                    if !user.levelName.isEmpty {
+                                        Text(user.levelName)
+                                            .font(.caption)
+                                            .foregroundColor(AppTheme.textDim(scheme))
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+
+                        if !user.isAVSOnly && !user.uid.isEmpty {
+                            Button {
+                                Task { await performDailyCheckin() }
+                            } label: {
+                                HStack {
+                                    Label("每日签到领 J 币", systemImage: "calendar.badge.checkmark")
+                                    Spacer()
+                                    if isCheckingIn {
+                                        ProgressView().scaleEffect(0.8)
+                                    }
+                                }
+                            }
+                            .disabled(isCheckingIn)
+                        }
+
+                        Button(role: .destructive) {
+                            showingLogoutConfirm = true
+                        } label: {
+                            Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    } else {
+                        Button {
+                            showingLoginSheet = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.crop.circle.badge.plus")
+                                    .font(.title2)
+                                    .foregroundColor(AppTheme.text(scheme))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("登录禁漫官方账号")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundColor(AppTheme.text(scheme))
+                                    Text("解锁仅登录可见本子、云端收藏夹、点赞与每日签到")
+                                        .font(.caption)
+                                        .foregroundColor(AppTheme.textDim(scheme))
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundColor(AppTheme.textDim(scheme))
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
+
                 Section("外观与阅读") {
                     Picker("配色主题", selection: Binding(
                         get: { store.settings.theme },
@@ -307,6 +412,43 @@ struct SettingsView: View {
                 DomainProbeSheet()
                     .environmentObject(store)
             }
+            .sheet(isPresented: $showingLoginSheet) {
+                LoginSheetView()
+                    .environmentObject(store)
+            }
+            .confirmationDialog("确定退出当前禁漫账号？", isPresented: $showingLogoutConfirm, titleVisibility: .visible) {
+                Button("退出登录", role: .destructive) {
+                    store.logout()
+                    alertMessage = "已退出登录并清除本机钥匙串会话。"
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("退出后仅清除本机登录凭证，本地书架、历史与离线下载不受影响。")
+            }
+        }
+    }
+
+    private func accountSubtitle(_ user: JMUserProfile) -> String {
+        if user.isAVSOnly {
+            return "通过 AVS Cookie 登录 · 已关联云端会话"
+        }
+        var parts: [String] = []
+        if !user.uid.isEmpty { parts.append("UID \(user.uid)") }
+        if !user.username.isEmpty && user.username != user.displayName {
+            parts.append("@\(user.username)")
+        }
+        return parts.isEmpty ? "已登录禁漫官方账号" : parts.joined(separator: " · ")
+    }
+
+    private func performDailyCheckin() async {
+        guard !isCheckingIn else { return }
+        isCheckingIn = true
+        defer { isCheckingIn = false }
+        do {
+            let res = try await store.dailyCheckin()
+            alertMessage = res.alreadyCheckedIn ? "今日已完成签到：\(res.message)" : "签到成功：\(res.message)"
+        } catch {
+            alertMessage = "签到失败：\(error.localizedDescription)"
         }
     }
 

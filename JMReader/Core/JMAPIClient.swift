@@ -4,6 +4,8 @@ enum JMAPIError: LocalizedError {
     case invalidURL
     case badHTTPStatus(Int)
     case missingData(String)
+    case apiBusinessError(Int, String)
+    case authRequired(String)
     case allDomainsFailed(String)
 
     var errorDescription: String? {
@@ -13,6 +15,10 @@ enum JMAPIError: LocalizedError {
         case .badHTTPStatus(let code):
             return "接口返回 HTTP \(code)"
         case .missingData(let msg):
+            return msg
+        case .apiBusinessError(let code, let msg):
+            return msg.isEmpty ? "接口错误 code=\(code)" : msg
+        case .authRequired(let msg):
             return msg
         case .allDomainsFailed(let detail):
             return "全部接口域名均连接失败：\(detail)"
@@ -60,6 +66,8 @@ actor JMAPIClient {
     private var dynamicAPIDomains: [String] = []
     private var preferredAPIDomain: String?
     private var preferredImageDomain: String?
+    private var authAVS: String?
+    private var authJWT: String?
     private var scrambleCache: [String: Int] = [:]
     private var photoCache: [String: PhotoDetail] = [:]
     private var albumCache: [String: CacheBox<AlbumDetail>] = [:]
@@ -117,7 +125,36 @@ actor JMAPIClient {
         config.timeoutIntervalForResource = 45
         config.waitsForConnectivity = false
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // 禁用系统按域名隔离的 Cookie 自动托管，由客户端在多域名轮询时显式注入 AVS Cookie
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
         return URLSession(configuration: config)
+    }
+
+    func setAuth(avs: String?, jwtToken: String?) {
+        let cleanAVS = avs?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanJWT = jwtToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.authAVS = (cleanAVS?.isEmpty == false) ? cleanAVS : nil
+        self.authJWT = (cleanJWT?.isEmpty == false) ? cleanJWT : nil
+        clearUserScopedCaches()
+    }
+
+    func clearAuth() {
+        self.authAVS = nil
+        self.authJWT = nil
+        clearUserScopedCaches()
+    }
+
+    func hasAuth() -> Bool {
+        authAVS != nil
+    }
+
+    private func clearUserScopedCaches() {
+        albumCache.removeAll()
+        promoteCache = nil
+        rankingCache.removeAll()
+        searchCache.removeAll()
+        tagSearchCache.removeAll()
     }
 
     private func apiDomains() -> [String] {
@@ -332,9 +369,35 @@ actor JMAPIClient {
     private func requestJSON(
         path: String,
         query: [String: String] = [:],
+        method: String = "GET",
+        formBody: [String: String]? = nil,
+        includeAuth: Bool = true,
+        retryDomains: Bool = true,
         secret: String = JMCrypto.tokenSecret
     ) async throws -> [String: Any] {
-        let domains = apiDomains()
+        let (dict, _) = try await requestJSONWithResponse(
+            path: path,
+            query: query,
+            method: method,
+            formBody: formBody,
+            includeAuth: includeAuth,
+            retryDomains: retryDomains,
+            secret: secret
+        )
+        return dict
+    }
+
+    private func requestJSONWithResponse(
+        path: String,
+        query: [String: String] = [:],
+        method: String = "GET",
+        formBody: [String: String]? = nil,
+        includeAuth: Bool = true,
+        retryDomains: Bool = true,
+        secret: String = JMCrypto.tokenSecret
+    ) async throws -> ([String: Any], HTTPURLResponse) {
+        let allDomains = apiDomains()
+        let domains = retryDomains ? allDomains : Array(allDomains.prefix(1))
         var lastError: Error = JMAPIError.allDomainsFailed("无可用域名")
 
         for domain in domains {
@@ -346,17 +409,34 @@ actor JMAPIClient {
                     throw JMAPIError.invalidURL
                 }
                 var req = URLRequest(url: url)
-                req.httpMethod = "GET"
+                req.httpMethod = method
                 req.setValue(Self.apiUserAgent, forHTTPHeaderField: "user-agent")
                 req.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
                 req.setValue(token, forHTTPHeaderField: "token")
                 req.setValue(tokenparam, forHTTPHeaderField: "tokenparam")
+
+                if includeAuth {
+                    if let avs = authAVS, !avs.isEmpty {
+                        req.setValue("AVS=\(avs)", forHTTPHeaderField: "Cookie")
+                    }
+                    if let jwt = authJWT, !jwt.isEmpty, path != "/login" {
+                        req.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
+                    }
+                }
+
+                if let formBody {
+                    req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+                    req.httpBody = Self.formURLEncoded(formBody).data(using: .utf8)
+                }
 
                 let (data, resp) = try await session.data(for: req)
                 guard let http = resp as? HTTPURLResponse else {
                     throw JMAPIError.badHTTPStatus(0)
                 }
                 guard (200...299).contains(http.statusCode) else {
+                    if http.statusCode == 401 {
+                        throw JMAPIError.authRequired("登录状态已过期，请重新登录")
+                    }
                     throw JMAPIError.badHTTPStatus(http.statusCode)
                 }
 
@@ -367,7 +447,10 @@ actor JMAPIClient {
                 let code = Self.asInt(root["code"])
                 if code != 200 {
                     let errMsg = Self.asString(root["errorMsg"])
-                    throw JMAPIError.missingData(errMsg.isEmpty ? "接口错误 code=\(code)" : errMsg)
+                    if code == 401 {
+                        throw JMAPIError.authRequired(errMsg.isEmpty ? "请先登录禁漫账号" : errMsg)
+                    }
+                    throw JMAPIError.apiBusinessError(code, errMsg)
                 }
 
                 guard let encoded = root["data"] as? String, !encoded.isEmpty else {
@@ -378,19 +461,334 @@ actor JMAPIClient {
                 let obj = try JSONSerialization.jsonObject(with: plainData)
                 preferredAPIDomain = domain
                 if let dict = obj as? [String: Any] {
-                    return dict
+                    return (dict, http)
                 }
-                return ["content": obj]
+                return (["content": obj], http)
             } catch is CancellationError {
                 throw CancellationError()
             } catch let urlErr as URLError where urlErr.code == .cancelled {
                 throw CancellationError()
+            } catch let bizErr as JMAPIError {
+                switch bizErr {
+                case .apiBusinessError, .authRequired:
+                    // 业务错误（如密码错误/需登录/参数错误）直接抛出，不轮询其他域名以免触发风控
+                    throw bizErr
+                default:
+                    lastError = bizErr
+                    continue
+                }
             } catch {
                 lastError = error
                 continue
             }
         }
         throw JMAPIError.allDomainsFailed(lastError.localizedDescription)
+    }
+
+    private static func formURLEncoded(_ params: [String: String]) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return params.keys.sorted().map { key in
+            let k = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
+            let v = (params[key] ?? "").addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+            return "\(k)=\(v)"
+        }.joined(separator: "&")
+    }
+
+    private static func extractAVSFromHeaders(_ http: HTTPURLResponse) -> String? {
+        for (k, v) in http.allHeaderFields {
+            guard String(describing: k).lowercased() == "set-cookie" else { continue }
+            let raw = String(describing: v)
+            if let range = raw.range(of: #"AVS=([^;,\s]+)"#, options: .regularExpression) {
+                let token = String(raw[range]).replacingOccurrences(of: "AVS=", with: "")
+                if !token.isEmpty { return token }
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Official JM Account Auth & User Endpoints
+
+    func login(
+        username: String,
+        password: String
+    ) async throws -> (profile: JMUserProfile, avs: String, jwtToken: String?) {
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty, !password.isEmpty else {
+            throw JMAPIError.missingData("请输入账号和密码")
+        }
+
+        // 登录请求严格不携带旧 AVS / Authorization，避免服务端回吐过期会话
+        let (data, http) = try await requestJSONWithResponse(
+            path: "/login",
+            method: "POST",
+            formBody: [
+                "username": user,
+                "password": password,
+            ],
+            includeAuth: false,
+            retryDomains: true
+        )
+
+        let avsFromBody = Self.asString(data["s"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let avs = avsFromBody.isEmpty ? (Self.extractAVSFromHeaders(http) ?? "") : avsFromBody
+        guard !avs.isEmpty else {
+            let msg = Self.asString(data["message"])
+            throw JMAPIError.missingData(msg.isEmpty ? "登录失败：服务端未返回有效会话凭证" : msg)
+        }
+
+        let jwtRaw = Self.asString(data["jwttoken"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let jwt = jwtRaw.isEmpty ? nil : jwtRaw
+
+        let profile = JMUserProfile(
+            uid: Self.asString(data["uid"]),
+            username: Self.asString(data["username"], default: user),
+            nickname: Self.asString(data["fname"]),
+            email: Self.asString(data["email"]),
+            photo: Self.asString(data["photo"]),
+            level: Self.asInt(data["level"], default: 1),
+            levelName: Self.asString(data["level_name"]),
+            coin: Self.asInt(data["coin"]),
+            exp: Self.asString(data["exp"]),
+            nextLevelExp: Self.asInt(data["nextLevelExp"]),
+            expPercent: Self.asInt(data["expPercent"]),
+            albumFavorites: Self.asInt(data["album_favorites"]),
+            albumFavoritesMax: Self.asInt(data["album_favorites_max"]),
+            loggedInAt: Date().timeIntervalSince1970,
+            isAVSOnly: false
+        )
+
+        setAuth(avs: avs, jwtToken: jwt)
+        return (profile, avs, jwt)
+    }
+
+    func loginWithAVS(_ rawInput: String) async throws -> (profile: JMUserProfile, avs: String) {
+        var cleaned = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = cleaned.range(of: #"AVS=([^;,\s]+)"#, options: .regularExpression) {
+            cleaned = String(cleaned[range]).replacingOccurrences(of: "AVS=", with: "")
+        }
+        cleaned = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: ";\"' "))
+        guard !cleaned.isEmpty else {
+            throw JMAPIError.missingData("请输入有效的 AVS Cookie 值")
+        }
+
+        let prevAVS = authAVS
+        let prevJWT = authJWT
+        setAuth(avs: cleaned, jwtToken: nil)
+
+        do {
+            let favPage = try await favoriteFolder(page: 1, folderId: "0", order: .favoriteTime)
+            let profile = JMUserProfile(
+                uid: "",
+                username: "AVS 会话用户",
+                nickname: "AVS 会话用户",
+                email: "",
+                photo: "",
+                level: 0,
+                levelName: "Cookie 登录",
+                coin: 0,
+                exp: "",
+                nextLevelExp: 0,
+                expPercent: 0,
+                albumFavorites: favPage.total,
+                albumFavoritesMax: 0,
+                loggedInAt: Date().timeIntervalSince1970,
+                isAVSOnly: true
+            )
+            return (profile, cleaned)
+        } catch {
+            setAuth(avs: prevAVS, jwtToken: prevJWT)
+            throw JMAPIError.authRequired("AVS 无效或已过期：\(error.localizedDescription)")
+        }
+    }
+
+    func favoriteFolder(
+        page: Int = 1,
+        folderId: String = "0",
+        order: JMFavoriteOrder = .favoriteTime
+    ) async throws -> JMFavoritePage {
+        guard authAVS != nil else {
+            throw JMAPIError.authRequired("请先登录禁漫账号")
+        }
+        let data = try await requestJSON(
+            path: "/favorite",
+            query: [
+                "page": String(max(1, page)),
+                "folder_id": folderId.isEmpty ? "0" : folderId,
+                "o": order.rawValue,
+            ],
+            includeAuth: true
+        )
+        let items = Self.parseSummaryList(data["list"] ?? data["content"])
+        let total = Self.asInt(data["total"], default: items.count)
+
+        var folders: [JMFavoriteFolder] = [JMFavoriteFolder(id: "0", name: "全部收藏")]
+        var seen = Set<String>(["0"])
+        if let rawFolders = data["folder_list"] as? [[String: Any]] {
+            for row in rawFolders {
+                let fid = Self.asString(row["FID"], default: Self.asString(row["0"]))
+                let name = Self.asString(row["name"], default: Self.asString(row["2"]))
+                if !fid.isEmpty && seen.insert(fid).inserted {
+                    folders.append(JMFavoriteFolder(id: fid, name: name.isEmpty ? "收藏夹 \(fid)" : name))
+                }
+            }
+        }
+        return JMFavoritePage(items: items, folders: folders, total: total, page: max(1, page))
+    }
+
+    func toggleCloudFavorite(albumId: String) async throws -> (added: Bool, message: String) {
+        guard authAVS != nil else {
+            throw JMAPIError.authRequired("请先登录禁漫账号")
+        }
+        // 非幂等 Toggle 写操作禁用自动多域名重试，避免超时重发导致二次翻转
+        let data = try await requestJSON(
+            path: "/favorite",
+            method: "POST",
+            formBody: ["aid": albumId],
+            includeAuth: true,
+            retryDomains: false
+        )
+        let status = Self.asString(data["status"]).lowercased()
+        let typeStr = Self.asString(data["type"]).lowercased()
+        let msg = Self.asString(data["msg"])
+        if !status.isEmpty && status != "ok" && status != "success" {
+            throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "云端收藏操作失败" : msg)
+        }
+        let added = (typeStr == "add") || (typeStr.isEmpty && !msg.contains("移除"))
+        return (added, msg.isEmpty ? (added ? "已加入云端收藏" : "已移出云端收藏") : msg)
+    }
+
+    func createFavoriteFolder(name: String) async throws -> String {
+        guard authAVS != nil else { throw JMAPIError.authRequired("请先登录禁漫账号") }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw JMAPIError.missingData("收藏夹名称不能为空") }
+        let data = try await requestJSON(
+            path: "/favorite_folder",
+            method: "POST",
+            formBody: ["type": "add", "folder_name": trimmed],
+            includeAuth: true,
+            retryDomains: false
+        )
+        let status = Self.asString(data["status"]).lowercased()
+        let msg = Self.asString(data["msg"])
+        if !status.isEmpty && status != "ok" && status != "success" {
+            throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "新建收藏夹失败" : msg)
+        }
+        return msg.isEmpty ? "已创建收藏夹「\(trimmed)」" : msg
+    }
+
+    func renameFavoriteFolder(folderId: String, name: String) async throws -> String {
+        guard authAVS != nil else { throw JMAPIError.authRequired("请先登录禁漫账号") }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw JMAPIError.missingData("收藏夹名称不能为空") }
+        let data = try await requestJSON(
+            path: "/favorite_folder",
+            method: "POST",
+            formBody: ["type": "edit", "folder_id": folderId, "folder_name": trimmed],
+            includeAuth: true,
+            retryDomains: false
+        )
+        let status = Self.asString(data["status"]).lowercased()
+        let msg = Self.asString(data["msg"])
+        if !status.isEmpty && status != "ok" && status != "success" {
+            throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "重命名失败" : msg)
+        }
+        return msg.isEmpty ? "已重命名为「\(trimmed)」" : msg
+    }
+
+    func deleteFavoriteFolder(folderId: String) async throws -> String {
+        guard authAVS != nil else { throw JMAPIError.authRequired("请先登录禁漫账号") }
+        let data = try await requestJSON(
+            path: "/favorite_folder",
+            method: "POST",
+            formBody: ["type": "del", "folder_id": folderId],
+            includeAuth: true,
+            retryDomains: false
+        )
+        let status = Self.asString(data["status"]).lowercased()
+        let msg = Self.asString(data["msg"])
+        if !status.isEmpty && status != "ok" && status != "success" {
+            throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "删除失败（请先清空该收藏夹）" : msg)
+        }
+        return msg.isEmpty ? "已删除收藏夹" : msg
+    }
+
+    func moveFavoriteAlbum(albumId: String, folderId: String) async throws -> String {
+        guard authAVS != nil else { throw JMAPIError.authRequired("请先登录禁漫账号") }
+        guard !folderId.isEmpty && folderId != "0" else {
+            throw JMAPIError.missingData("请选择一个自定义收藏夹")
+        }
+        let data = try await requestJSON(
+            path: "/favorite_folder",
+            method: "POST",
+            formBody: ["type": "move", "folder_id": folderId, "aid": albumId],
+            includeAuth: true,
+            retryDomains: false
+        )
+        let status = Self.asString(data["status"]).lowercased()
+        let msg = Self.asString(data["msg"])
+        if !status.isEmpty && status != "ok" && status != "success" {
+            throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "移动收藏失败" : msg)
+        }
+        return msg.isEmpty ? "已移入目标收藏夹" : msg
+    }
+
+    func likeAlbum(id: String) async throws -> String {
+        guard authAVS != nil else { throw JMAPIError.authRequired("请先登录禁漫账号") }
+        let data = try await requestJSON(
+            path: "/like",
+            method: "POST",
+            formBody: ["id": id],
+            includeAuth: true,
+            retryDomains: false
+        )
+        let status = Self.asString(data["status"]).lowercased()
+        let msg = Self.asString(data["msg"])
+        if !status.isEmpty && status != "ok" && status != "success" {
+            throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "点赞失败" : msg)
+        }
+        return msg.isEmpty ? "已点赞爱心" : msg
+    }
+
+    func dailyCheckin(userId: String) async throws -> JMDailyCheckinResult {
+        guard authAVS != nil else { throw JMAPIError.authRequired("请先登录禁漫账号") }
+        guard !userId.isEmpty else {
+            throw JMAPIError.missingData("AVS 单独登录缺少 UID，请使用账号密码登录以支持每日签到")
+        }
+        let dailyInfo = try await requestJSON(
+            path: "/daily",
+            query: ["user_id": userId],
+            includeAuth: true
+        )
+        let dailyId = Self.asString(dailyInfo["daily_id"])
+        guard !dailyId.isEmpty else {
+            throw JMAPIError.missingData("获取签到任务 ID 失败")
+        }
+        let res = try await requestJSON(
+            path: "/daily_chk",
+            method: "POST",
+            formBody: ["user_id": userId, "daily_id": dailyId],
+            includeAuth: true,
+            retryDomains: false
+        )
+        let msg = Self.asString(res["msg"])
+        let already = msg.contains("已經簽到") || msg.contains("已经签到") || msg.contains("已簽到") || msg.contains("已签到")
+        return JMDailyCheckinResult(
+            alreadyCheckedIn: already,
+            message: msg.isEmpty ? (already ? "今天已经签到过了" : "每日签到成功") : msg
+        )
+    }
+
+    func cloudWatchList(page: Int = 1) async throws -> (items: [AlbumSummary], total: Int) {
+        guard authAVS != nil else { throw JMAPIError.authRequired("请先登录禁漫账号") }
+        let data = try await requestJSON(
+            path: "/watch_list",
+            query: ["page": String(max(1, page))],
+            includeAuth: true
+        )
+        let items = Self.parseSummaryList(data["list"] ?? data["content"])
+        let total = Self.asInt(data["total"], default: items.count)
+        return (items, total)
     }
 
     private func requestText(

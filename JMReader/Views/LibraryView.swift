@@ -48,6 +48,28 @@ struct LibraryView: View {
     @State private var libraryAlert: String?
     @State private var isBusyOfflineTask = false
 
+    // 云端收藏与观看记录状态（仅登录后展示）
+    @State private var favoritesSource: Int = 0   // 0=本地书架, 1=云端收藏
+    @State private var cloudFolderId: String = "0"
+    @State private var cloudOrder: JMFavoriteOrder = .favoriteTime
+    @State private var cloudItems: [AlbumSummary] = []
+    @State private var cloudFolders: [JMFavoriteFolder] = [JMFavoriteFolder(id: "0", name: "全部收藏")]
+    @State private var cloudPage: Int = 1
+    @State private var cloudTotal: Int = 0
+    @State private var cloudLoading = false
+    @State private var cloudError: String? = nil
+    @State private var showingNewFolderAlert = false
+    @State private var newFolderName = ""
+    @State private var renamingFolder: JMFavoriteFolder? = nil
+    @State private var renameFolderName = ""
+
+    @State private var historySource: Int = 0     // 0=本地历史, 1=云端观看
+    @State private var watchItems: [AlbumSummary] = []
+    @State private var watchPage: Int = 1
+    @State private var watchTotal: Int = 0
+    @State private var watchLoading = false
+    @State private var watchError: String? = nil
+
     private var columns: [GridItem] {
         if horizontalSizeClass == .regular {
             return [GridItem(.adaptive(minimum: 168, maximum: 220), spacing: 14)]
@@ -211,6 +233,38 @@ struct LibraryView: View {
             } message: {
                 Text(libraryAlert ?? "")
             }
+            .alert("新建云端收藏夹", isPresented: $showingNewFolderAlert) {
+                TextField("收藏夹名称", text: $newFolderName)
+                Button("取消", role: .cancel) { newFolderName = "" }
+                Button("创建") {
+                    let name = newFolderName
+                    newFolderName = ""
+                    Task { await createCloudFolder(name: name) }
+                }
+            }
+            .alert("重命名收藏夹", isPresented: Binding(
+                get: { renamingFolder != nil },
+                set: { if !$0 { renamingFolder = nil } }
+            )) {
+                TextField("新名称", text: $renameFolderName)
+                Button("取消", role: .cancel) { renamingFolder = nil }
+                Button("保存") {
+                    if let target = renamingFolder {
+                        let name = renameFolderName
+                        renamingFolder = nil
+                        Task { await renameCloudFolder(folder: target, newName: name) }
+                    }
+                }
+            }
+            .onChange(of: store.isLoggedIn) { loggedIn in
+                if !loggedIn {
+                    favoritesSource = 0
+                    historySource = 0
+                    cloudItems.removeAll()
+                    cloudFolders = [JMFavoriteFolder(id: "0", name: "全部收藏")]
+                    watchItems.removeAll()
+                }
+            }
             .onAppear {
                 hideDock = !navPath.isEmpty
             }
@@ -237,9 +291,50 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: - Favorites (参考栞间：顶部「最近在读」横卡 + 下方「我的藏书」两列大封面)
+    // MARK: - Favorites (参考栞间：顶部「最近在读」横卡 + 下方「我的藏书」两列大封面，登录后支持本地/云端切换)
 
     private var favoritesContent: some View {
+        VStack(spacing: 8) {
+            if store.isLoggedIn {
+                HStack(spacing: 8) {
+                    sourceChip("本地书架 (\(store.favorites.count))", active: favoritesSource == 0) {
+                        favoritesSource = 0
+                    }
+                    sourceChip(
+                        cloudTotal > 0 ? "云端收藏 (\(cloudTotal))" : "云端收藏",
+                        active: favoritesSource == 1
+                    ) {
+                        favoritesSource = 1
+                        if cloudItems.isEmpty && !cloudLoading {
+                            Task { await loadCloudFavorites(reset: true) }
+                        }
+                    }
+                    Spacer()
+                    if favoritesSource == 1 {
+                        Button {
+                            Task { await loadCloudFavorites(reset: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .padding(7)
+                                .glassPill(scheme)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+
+            if store.isLoggedIn && favoritesSource == 1 {
+                cloudFavoritesContent
+            } else {
+                localFavoritesContent
+            }
+        }
+    }
+
+    private var localFavoritesContent: some View {
         let rows = store.favorites.filter { item in
             needle.isEmpty
                 || ChineseTextHelper.matches(item.title, query: needle)
@@ -424,6 +519,47 @@ struct LibraryView: View {
     // MARK: - History
 
     private var historyContent: some View {
+        VStack(spacing: 8) {
+            if store.isLoggedIn {
+                HStack(spacing: 8) {
+                    sourceChip("本地历史 (\(store.history.count))", active: historySource == 0) {
+                        historySource = 0
+                    }
+                    sourceChip(
+                        watchTotal > 0 ? "云端观看 (\(watchTotal))" : "云端观看",
+                        active: historySource == 1
+                    ) {
+                        historySource = 1
+                        if watchItems.isEmpty && !watchLoading {
+                            Task { await loadCloudWatchList(reset: true) }
+                        }
+                    }
+                    Spacer()
+                    if historySource == 1 {
+                        Button {
+                            Task { await loadCloudWatchList(reset: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .padding(7)
+                                .glassPill(scheme)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+            }
+
+            if store.isLoggedIn && historySource == 1 {
+                cloudWatchListContent
+            } else {
+                localHistoryContent
+            }
+        }
+    }
+
+    private var localHistoryContent: some View {
         let rows = store.history.filter { item in
             needle.isEmpty
                 || ChineseTextHelper.matches(item.title, query: needle)
@@ -678,5 +814,388 @@ struct LibraryView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 70)
+    }
+
+    // MARK: - Cloud Favorites & Watch List
+
+    private func sourceChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(active ? .semibold : .medium))
+                .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var cloudFavoritesContent: some View {
+        let filtered = cloudItems.filter { item in
+            needle.isEmpty
+                || ChineseTextHelper.matches(item.title, query: needle)
+                || ChineseTextHelper.matches(item.author, query: needle)
+                || item.id.contains(needle)
+        }
+
+        return VStack(spacing: 8) {
+            // 收藏夹分组横向选择条
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(cloudFolders) { folder in
+                        let active = (cloudFolderId == folder.id)
+                        Button {
+                            if cloudFolderId != folder.id {
+                                cloudFolderId = folder.id
+                                Task { await loadCloudFavorites(reset: true) }
+                            }
+                        } label: {
+                            Text(folder.name)
+                                .font(.caption.weight(active ? .semibold : .regular))
+                                .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme)))
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if folder.id != "0" {
+                                Button {
+                                    renameFolderName = folder.name
+                                    renamingFolder = folder
+                                } label: {
+                                    Label("重命名收藏夹", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    Task { await deleteCloudFolder(folder: folder) }
+                                } label: {
+                                    Label("删除空收藏夹", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        newFolderName = ""
+                        showingNewFolderAlert = true
+                    } label: {
+                        Label("新建", systemImage: "folder.badge.plus")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(AppTheme.text(scheme))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .glassPill(scheme)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+            }
+
+            // 排序与同步操作条
+            HStack(spacing: 8) {
+                ForEach(JMFavoriteOrder.allCases) { ord in
+                    sourceChip(ord.title, active: cloudOrder == ord) {
+                        if cloudOrder != ord {
+                            cloudOrder = ord
+                            Task { await loadCloudFavorites(reset: true) }
+                        }
+                    }
+                }
+                Spacer()
+                if !cloudItems.isEmpty {
+                    Button {
+                        let added = store.mergeCloudFavoritesIntoLocal(cloudItems)
+                        libraryAlert = added > 0
+                            ? "已将 \(added) 部云端作品同步合并到本地书架（原有本地收藏不受影响）。"
+                            : "当前页云端作品均已在本地书架中。"
+                    } label: {
+                        Label("同步到本地", systemImage: "square.and.arrow.down")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(AppTheme.text(scheme))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .glassPill(scheme)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+
+            if cloudLoading && cloudItems.isEmpty {
+                ProgressView("正在加载云端收藏…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.bottom, 70)
+            } else if let cloudError, cloudItems.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "icloud.slash")
+                        .font(.system(size: 34))
+                        .foregroundColor(AppTheme.textDim(scheme))
+                    Text(cloudError)
+                        .font(.caption)
+                        .foregroundColor(AppTheme.textDim(scheme))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                    Button("重试") {
+                        Task { await loadCloudFavorites(reset: true) }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(AppTheme.accentForeground(scheme))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(AppTheme.accent(scheme)))
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, 70)
+            } else if filtered.isEmpty {
+                emptyView(icon: "icloud", title: "该收藏夹暂无作品", hint: "在作品详情页点击云端图标即可同步收藏")
+            } else {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(filtered) { item in
+                                NavigationLink(value: LibraryRoute.album(item.id)) {
+                                    AlbumCardView(
+                                        albumId: item.id,
+                                        title: item.title,
+                                        subtitle: item.author.isEmpty ? "JM\(item.id)" : item.author,
+                                        progressRatio: nil
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button {
+                                        _ = store.mergeCloudFavoritesIntoLocal([item])
+                                        libraryAlert = "已加入本地书架"
+                                    } label: {
+                                        Label("同时加入本地书架", systemImage: "star")
+                                    }
+
+                                    let customFolders = cloudFolders.filter { $0.id != "0" && $0.id != cloudFolderId }
+                                    if !customFolders.isEmpty {
+                                        Menu("移动到收藏夹") {
+                                            ForEach(customFolders) { target in
+                                                Button(target.name) {
+                                                    Task { await moveCloudAlbum(item.id, to: target) }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Button(role: .destructive) {
+                                        Task { await removeCloudFavorite(item.id) }
+                                    } label: {
+                                        Label("移出云端收藏", systemImage: "icloud.slash")
+                                    }
+                                }
+                            }
+                        }
+
+                        if cloudItems.count < cloudTotal {
+                            Button {
+                                Task { await loadCloudFavorites(reset: false) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if cloudLoading { ProgressView().scaleEffect(0.8) }
+                                    Text(cloudLoading ? "加载中…" : "加载更多（\(cloudItems.count)/\(cloudTotal)）")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .foregroundColor(AppTheme.text(scheme))
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .glassPill(scheme)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(cloudLoading)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 4)
+                    .padding(.bottom, 96)
+                }
+            }
+        }
+    }
+
+    private var cloudWatchListContent: some View {
+        let filtered = watchItems.filter { item in
+            needle.isEmpty
+                || ChineseTextHelper.matches(item.title, query: needle)
+                || ChineseTextHelper.matches(item.author, query: needle)
+                || item.id.contains(needle)
+        }
+
+        return Group {
+            if watchLoading && watchItems.isEmpty {
+                ProgressView("正在加载云端观看记录…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.bottom, 70)
+            } else if let watchError, watchItems.isEmpty {
+                VStack(spacing: 12) {
+                    Text(watchError)
+                        .font(.caption)
+                        .foregroundColor(AppTheme.textDim(scheme))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                    Button("重试") {
+                        Task { await loadCloudWatchList(reset: true) }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(AppTheme.accentForeground(scheme))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(AppTheme.accent(scheme)))
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.bottom, 70)
+            } else if filtered.isEmpty {
+                emptyView(icon: "clock.arrow.circlepath", title: "云端观看记录为空", hint: "登录账号阅读后的云端历史会显示在这里")
+            } else {
+                ScrollView {
+                    VStack(spacing: 16) {
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(filtered) { item in
+                                NavigationLink(value: LibraryRoute.album(item.id)) {
+                                    AlbumCardView(
+                                        albumId: item.id,
+                                        title: item.title,
+                                        subtitle: item.author.isEmpty ? "JM\(item.id)" : item.author,
+                                        progressRatio: nil
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        if watchItems.count < watchTotal {
+                            Button {
+                                Task { await loadCloudWatchList(reset: false) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if watchLoading { ProgressView().scaleEffect(0.8) }
+                                    Text(watchLoading ? "加载中…" : "加载更多（\(watchItems.count)/\(watchTotal)）")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .foregroundColor(AppTheme.text(scheme))
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .glassPill(scheme)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(watchLoading)
+                        }
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 4)
+                    .padding(.bottom, 96)
+                }
+            }
+        }
+    }
+
+    private func loadCloudFavorites(reset: Bool) async {
+        guard !cloudLoading else { return }
+        cloudLoading = true
+        cloudError = nil
+        let targetPage = reset ? 1 : cloudPage + 1
+        do {
+            let page = try await store.api.favoriteFolder(
+                page: targetPage,
+                folderId: cloudFolderId,
+                order: cloudOrder
+            )
+            cloudFolders = page.folders
+            store.cloudFolders = page.folders
+            cloudTotal = page.total
+            if reset {
+                cloudItems = page.items
+                cloudPage = 1
+            } else {
+                let existing = Set(cloudItems.map(\.id))
+                cloudItems.append(contentsOf: page.items.filter { !existing.contains($0.id) })
+                cloudPage = targetPage
+            }
+            store.cloudFavoriteIds.formUnion(page.items.map(\.id))
+        } catch {
+            cloudError = error.localizedDescription
+        }
+        cloudLoading = false
+    }
+
+    private func loadCloudWatchList(reset: Bool) async {
+        guard !watchLoading else { return }
+        watchLoading = true
+        watchError = nil
+        let targetPage = reset ? 1 : watchPage + 1
+        do {
+            let res = try await store.api.cloudWatchList(page: targetPage)
+            watchTotal = res.total
+            if reset {
+                watchItems = res.items
+                watchPage = 1
+            } else {
+                let existing = Set(watchItems.map(\.id))
+                watchItems.append(contentsOf: res.items.filter { !existing.contains($0.id) })
+                watchPage = targetPage
+            }
+        } catch {
+            watchError = error.localizedDescription
+        }
+        watchLoading = false
+    }
+
+    private func createCloudFolder(name: String) async {
+        do {
+            let msg = try await store.api.createFavoriteFolder(name: name)
+            libraryAlert = msg
+            await loadCloudFavorites(reset: true)
+        } catch {
+            libraryAlert = "新建收藏夹失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func renameCloudFolder(folder: JMFavoriteFolder, newName: String) async {
+        do {
+            let msg = try await store.api.renameFavoriteFolder(folderId: folder.id, name: newName)
+            libraryAlert = msg
+            await loadCloudFavorites(reset: true)
+        } catch {
+            libraryAlert = "重命名失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func deleteCloudFolder(folder: JMFavoriteFolder) async {
+        do {
+            let msg = try await store.api.deleteFavoriteFolder(folderId: folder.id)
+            if cloudFolderId == folder.id { cloudFolderId = "0" }
+            libraryAlert = msg
+            await loadCloudFavorites(reset: true)
+        } catch {
+            libraryAlert = "删除失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func moveCloudAlbum(_ albumId: String, to folder: JMFavoriteFolder) async {
+        do {
+            let msg = try await store.api.moveFavoriteAlbum(albumId: albumId, folderId: folder.id)
+            libraryAlert = msg
+            await loadCloudFavorites(reset: true)
+        } catch {
+            libraryAlert = "移动失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func removeCloudFavorite(_ albumId: String) async {
+        do {
+            let res = try await store.toggleCloudFavorite(albumId: albumId)
+            cloudItems.removeAll { $0.id == albumId }
+            cloudTotal = max(0, cloudTotal - 1)
+            libraryAlert = res.message
+        } catch {
+            libraryAlert = "移出云端收藏失败：\(error.localizedDescription)"
+        }
     }
 }

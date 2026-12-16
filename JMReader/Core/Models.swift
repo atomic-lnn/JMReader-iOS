@@ -444,6 +444,60 @@ struct BookmarkItem: Identifiable, Codable, Hashable {
     let createdAt: Double
 }
 
+struct JMUserProfile: Codable, Equatable {
+    let uid: String
+    let username: String
+    let nickname: String
+    let email: String
+    let photo: String
+    let level: Int
+    let levelName: String
+    let coin: Int
+    let exp: String
+    let nextLevelExp: Int
+    let expPercent: Int
+    let albumFavorites: Int
+    let albumFavoritesMax: Int
+    let loggedInAt: Double
+    let isAVSOnly: Bool
+
+    var displayName: String {
+        let nick = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        return nick.isEmpty ? username : nick
+    }
+}
+
+struct JMFavoriteFolder: Identifiable, Hashable {
+    let id: String      // "0" 表示全部收藏，其余为服务端 FID
+    let name: String
+}
+
+struct JMFavoritePage {
+    let items: [AlbumSummary]
+    let folders: [JMFavoriteFolder]
+    let total: Int
+    let page: Int
+}
+
+enum JMFavoriteOrder: String, CaseIterable, Identifiable {
+    case favoriteTime = "mr"
+    case updateTime = "mp"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .favoriteTime: return "按收藏时间"
+        case .updateTime: return "按更新时间"
+        }
+    }
+}
+
+struct JMDailyCheckinResult: Equatable {
+    let alreadyCheckedIn: Bool
+    let message: String
+}
+
 struct AppSettings: Codable, Equatable {
     var theme: ThemePreference = .light
     var readerMode: ReaderMode = .scroll
@@ -496,6 +550,7 @@ struct PersistedState: Codable {
     var bookmarks: [BookmarkItem] = []
     var cachedAPIDomains: [String] = []
     var domainsUpdatedAt: Double = 0
+    var userProfile: JMUserProfile? = nil
 
     init() {}
 
@@ -510,5 +565,6 @@ struct PersistedState: Codable {
         bookmarks = try c.decodeIfPresent([BookmarkItem].self, forKey: .bookmarks) ?? []
         cachedAPIDomains = try c.decodeIfPresent([String].self, forKey: .cachedAPIDomains) ?? []
         domainsUpdatedAt = try c.decodeIfPresent(Double.self, forKey: .domainsUpdatedAt) ?? 0
+        userProfile = try c.decodeIfPresent(JMUserProfile.self, forKey: .userProfile)
     }
 }

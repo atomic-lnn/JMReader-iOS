@@ -18,6 +18,10 @@ struct AlbumDetailView: View {
     @State private var selectedChapterIds: Set<String> = []
     @State private var readerLaunch: ReaderLaunchConfig?
     @State private var noticeText: String?
+    @State private var isLiking = false
+    @State private var hasLiked = false
+    @State private var isTogglingCloudFav = false
+    @State private var showingLoginSheet = false
 
     var body: some View {
         ZStack {
@@ -36,17 +40,33 @@ struct AlbumDetailView: View {
                         .foregroundColor(AppTheme.textDim(scheme))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 28)
-                    Button {
-                        Task { await load(forceRefresh: true) }
-                    } label: {
-                        Text("重试")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(AppTheme.accentForeground(scheme))
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(AppTheme.accent(scheme)))
+                    HStack(spacing: 10) {
+                        Button {
+                            Task { await load(forceRefresh: true) }
+                        } label: {
+                            Text("重试")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(AppTheme.accentForeground(scheme))
+                                .padding(.horizontal, 24)
+                                .padding(.vertical, 10)
+                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                        }
+                        .buttonStyle(.plain)
+
+                        if !store.isLoggedIn {
+                            Button {
+                                showingLoginSheet = true
+                            } label: {
+                                Text("登录账号")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundColor(AppTheme.text(scheme))
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 10)
+                                    .glassPill(scheme)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             } else if let detail {
                 detailScrollView(detail)
@@ -132,6 +152,29 @@ struct AlbumDetailView: View {
                                 } label: {
                                     Label("复制车号 JM\(detail.id)", systemImage: "doc.on.doc")
                                 }
+
+                                if store.isLoggedIn {
+                                    let isCloudFav = store.cloudFavoriteIds.contains(detail.id)
+                                    Button {
+                                        Task { await toggleCloudFav(detail.id) }
+                                    } label: {
+                                        Label(
+                                            isCloudFav ? "移出云端收藏" : "同步到云端收藏",
+                                            systemImage: isCloudFav ? "icloud.slash" : "icloud.and.arrow.up"
+                                        )
+                                    }
+
+                                    let customFolders = store.cloudFolders.filter { $0.id != "0" }
+                                    if !customFolders.isEmpty {
+                                        Menu("移入云端收藏夹") {
+                                            ForEach(customFolders) { folder in
+                                                Button(folder.name) {
+                                                    Task { await moveToCloudFolder(albumId: detail.id, folder: folder) }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.system(size: 16, weight: .semibold))
@@ -153,6 +196,15 @@ struct AlbumDetailView: View {
         .fullScreenCover(item: $readerLaunch) { cfg in
             ReaderView(config: cfg)
                 .environmentObject(store)
+        }
+        .sheet(isPresented: $showingLoginSheet) {
+            LoginSheetView()
+                .environmentObject(store)
+        }
+        .onChange(of: store.isLoggedIn) { loggedIn in
+            if loggedIn && detail == nil {
+                Task { await load(forceRefresh: true) }
+            }
         }
         .task(id: albumId) {
             await load()
@@ -257,6 +309,39 @@ struct AlbumDetailView: View {
                                             .glassPill(scheme)
                                     }
                                     .buttonStyle(.plain)
+
+                                    Button {
+                                        if store.isLoggedIn {
+                                            Task { await likeCurrentAlbum(detail.id) }
+                                        } else {
+                                            showingLoginSheet = true
+                                        }
+                                    } label: {
+                                        Image(systemName: hasLiked ? "heart.fill" : "heart")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundColor(hasLiked ? .pink : AppTheme.text(scheme))
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 7)
+                                            .glassPill(scheme)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isLiking)
+
+                                    if store.isLoggedIn {
+                                        let isCloudFav = store.cloudFavoriteIds.contains(detail.id)
+                                        Button {
+                                            Task { await toggleCloudFav(detail.id) }
+                                        } label: {
+                                            Image(systemName: isCloudFav ? "icloud.fill" : "icloud")
+                                                .font(.system(size: 14, weight: .semibold))
+                                                .foregroundColor(isCloudFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
+                                                .padding(.horizontal, 11)
+                                                .padding(.vertical, 7)
+                                                .glassPill(scheme)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(isTogglingCloudFav)
+                                    }
                                 }
                             }
                         }
@@ -583,6 +668,46 @@ struct AlbumDetailView: View {
         UIPasteboard.general.string = id
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         showNotice("已复制车号 \(id)")
+    }
+
+    private func likeCurrentAlbum(_ id: String) async {
+        guard !isLiking else { return }
+        isLiking = true
+        defer { isLiking = false }
+        do {
+            let msg = try await store.api.likeAlbum(id: id)
+            hasLiked = true
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showNotice(msg)
+        } catch {
+            showNotice("点赞失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func toggleCloudFav(_ id: String) async {
+        guard !isTogglingCloudFav else { return }
+        isTogglingCloudFav = true
+        defer { isTogglingCloudFav = false }
+        do {
+            let res = try await store.toggleCloudFavorite(albumId: id)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showNotice(res.message)
+        } catch {
+            showNotice("云端收藏失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func moveToCloudFolder(albumId: String, folder: JMFavoriteFolder) async {
+        do {
+            if !store.cloudFavoriteIds.contains(albumId) {
+                _ = try? await store.toggleCloudFavorite(albumId: albumId)
+            }
+            let msg = try await store.api.moveFavoriteAlbum(albumId: albumId, folderId: folder.id)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showNotice(msg)
+        } catch {
+            showNotice("移入「\(folder.name)」失败：\(error.localizedDescription)")
+        }
     }
 
     private func showNotice(_ text: String) {
