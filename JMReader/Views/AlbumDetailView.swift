@@ -192,6 +192,9 @@ struct AlbumDetailView: View {
                 Spacer()
             }
         }
+        .swipeBack {
+            dismiss()
+        }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $readerLaunch) { cfg in
             ReaderView(config: cfg)

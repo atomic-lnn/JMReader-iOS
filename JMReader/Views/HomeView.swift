@@ -680,6 +680,9 @@ private struct PromoteSectionDetailView: View {
                 .padding(.top, 6)
             }
         }
+        .swipeBack {
+            dismiss()
+        }
         .toolbar(.hidden, for: .navigationBar)
         .task {
             guard !didInitialLoad else { return }

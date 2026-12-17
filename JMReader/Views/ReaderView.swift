@@ -170,6 +170,10 @@ struct ReaderView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .swipeBack {
+            flushProgressSave()
+            dismiss()
+        }
         .statusBarHidden(!showBars)
         .sheet(isPresented: $showChapterSheet) {
             chapterDrawerSheet

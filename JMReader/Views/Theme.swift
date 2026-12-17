@@ -1,6 +1,59 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// 自定义右滑返回手势。项目隐藏了系统导航栏，NavigationStack 的默认右滑返回被禁用；
+/// 这个 ViewModifier 在页面左缘捕获右向拖动并调用 dismiss，恢复常见返回体验。
+struct SwipeBackGesture: ViewModifier {
+    let enabled: Bool
+    let onBack: () -> Void
+    @State private var dragOffset: CGFloat = 0
+    @State private var isActive = false
+
+    private let edgeWidth: CGFloat = 32
+    private let triggerDistance: CGFloat = 76
+    private let maximumDistance: CGFloat = 140
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .leading) {
+                Color.clear
+                    .frame(width: edgeWidth)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 24, coordinateSpace: .local)
+                            .onChanged { value in
+                                guard enabled, abs(value.translation.height) < abs(value.translation.width) * 0.65 else { return }
+                                isActive = true
+                                dragOffset = min(maximumDistance, max(0, value.translation.width))
+                            }
+                            .onEnded { value in
+                                defer {
+                                    withAnimation(.easeOut(duration: 0.18)) {
+                                        dragOffset = 0
+                                    }
+                                    isActive = false
+                                }
+                                guard enabled, isActive, value.translation.width >= triggerDistance else { return }
+                                onBack()
+                            }
+                    )
+            }
+            .overlay(alignment: .leading) {
+                if enabled, isActive, dragOffset > 4 {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(AppTheme.text(.dark))
+                        .frame(width: 34, height: 34)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .offset(x: -17 + dragOffset * 0.42)
+                        .opacity(min(1, dragOffset / triggerDistance))
+                        .allowsHitTesting(false)
+                        .animation(.easeOut(duration: 0.12), value: dragOffset)
+                }
+            }
+    }
+}
+
 /// 栞间 (KanJian) × iOS 26 Liquid Glass 极简墨白毛玻璃主题：
 /// - 浅色：纸白画布 (#F7F7F9) + 纯白卡片 + 极简墨黑 (#17181C) + 悬浮毛玻璃胶囊与滚动边缘模糊
 /// - 深色：墨黑画布 (#0E0F12) + 炭灰卡片 + 柔白文字 (#F5F5F7) + 烟熏毛玻璃胶囊
@@ -120,6 +173,10 @@ struct ScrollEdgeFade: View {
 }
 
 extension View {
+    func swipeBack(enabled: Bool = true, onBack: @escaping () -> Void) -> some View {
+        modifier(SwipeBackGesture(enabled: enabled, onBack: onBack))
+    }
+
     /// 悬浮液态玻璃胶囊（用于底栏、顶部按钮、搜索条等）
     func liquidGlassPill(_ scheme: ColorScheme) -> some View {
         self

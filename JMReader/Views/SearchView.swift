@@ -1557,6 +1557,9 @@ struct ScopedSearchView: View {
                 Spacer()
             }
         }
+        .swipeBack {
+            dismiss()
+        }
         .toolbar(.hidden, for: .navigationBar)
         .task {
             guard !taskController.didInitialLoad else { return }
