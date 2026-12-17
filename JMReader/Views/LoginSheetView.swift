@@ -64,7 +64,7 @@ struct LoginSheetView: View {
                                     .padding(.vertical, 12)
                                     .background(
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(AppTheme.card(scheme))
+                                            .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
                                     )
 
                                 HStack(spacing: 8) {
@@ -92,7 +92,7 @@ struct LoginSheetView: View {
                                 .padding(.vertical, 12)
                                 .background(
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(AppTheme.card(scheme))
+                                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
                                 )
                             }
                         } else {
@@ -108,7 +108,7 @@ struct LoginSheetView: View {
                                     .padding(12)
                                     .background(
                                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(AppTheme.card(scheme))
+                                            .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
                                     )
                             }
                         }
@@ -153,7 +153,7 @@ struct LoginSheetView: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text("登录后可解锁：")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption)
                                 .foregroundColor(AppTheme.text(scheme))
                             Text("• 浏览和阅读「仅登录可见」的作品\n• 查看与管理禁漫云端收藏夹分组，并一键同步到本地书架\n• 详情页点爱心、查看云端观看记录与每日签到领 J 币")
                                 .font(.caption)
@@ -162,7 +162,7 @@ struct LoginSheetView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .glassCard(scheme, cornerRadius: 14)
+                        .paperCard(scheme, cornerRadius: 14)
                     }
                     .padding(20)
                 }

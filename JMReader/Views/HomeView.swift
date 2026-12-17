@@ -100,15 +100,15 @@ struct HomeView: View {
                                 }
                             } label: {
                                 Text(tab.title)
-                                    .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                    .font(.system(size: 13, weight: active ? .medium : .regular))
                                     .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
                                     .background {
                                         if active {
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(AppTheme.surface(scheme))
-                                                .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 4, y: 1)
+                                                .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
+                                                .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
                                         }
                                     }
                             }
@@ -118,7 +118,7 @@ struct HomeView: View {
                     .padding(3.5)
                     .background(
                         RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(AppTheme.card(scheme))
+                            .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
                     )
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
@@ -349,7 +349,7 @@ struct HomeView: View {
                                         .fill(AppTheme.accent(scheme))
                                 } else {
                                     Capsule()
-                                        .fill(AppTheme.card(scheme))
+                                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
                                 }
                             }
                     }

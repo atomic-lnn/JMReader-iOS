@@ -152,6 +152,30 @@ enum AppTheme {
     }
 }
 
+/// 纸感实心卡片（iOS 原生列表质感）：接近不透明的表面 + 极细阴影，圆角 14。
+/// 玻璃感只保留给浮层（Dock、搜索条、按钮、底部继续阅读条），内容卡片不透底。
+struct PaperCardModifier: ViewModifier {
+    let scheme: ColorScheme
+    let cornerRadius: CGFloat
+
+    private var surface: Color {
+        scheme == .dark
+            ? Color(red: 0.11, green: 0.11, blue: 0.122)   // #1C1C1F
+            : Color.white.opacity(0.94)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .shadow(
+                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05),
+                radius: 4,
+                x: 0,
+                y: 2
+            )
+    }
+}
+
 /// 顶部 / 底部滚动边缘模糊过渡遮罩（参考栞间「滚动边缘模糊」）
 struct ScrollEdgeFade: View {
     @Environment(\.colorScheme) private var scheme
@@ -172,7 +196,113 @@ struct ScrollEdgeFade: View {
     }
 }
 
+/// iOS 16 兼容的清透液态玻璃：低不透明度填充 + 高光描边 + 内高光 + 背景折射。
+struct LiquidGlassPanel: ViewModifier {
+    let scheme: ColorScheme
+    let cornerRadius: CGFloat
+
+    private var fillColor: Color {
+        scheme == .dark
+            ? Color.white.opacity(0.07)
+            : Color.white.opacity(0.34)
+    }
+
+    private var strokeColor: Color {
+        scheme == .dark
+            ? Color.white.opacity(0.16)
+            : Color.white.opacity(0.62)
+    }
+
+    private var topHighlight: Color {
+        scheme == .dark
+            ? Color.white.opacity(0.14)
+            : Color.white.opacity(0.85)
+    }
+
+    private var bottomHighlight: Color {
+        scheme == .dark
+            ? Color.white.opacity(0.04)
+            : Color.white.opacity(0.18)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(fillColor, in: shape)
+            .overlay(
+                shape
+                    .strokeBorder(strokeColor, lineWidth: 1)
+            )
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(LinearGradient(
+                        colors: [topHighlight, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+                    .frame(height: 1)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(shape)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(LinearGradient(
+                        colors: [.clear, bottomHighlight],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+                    .frame(height: 1)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(shape)
+                    .allowsHitTesting(false)
+            }
+            .shadow(
+                color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06),
+                radius: 18,
+                x: 0,
+                y: 10
+            )
+            .background(.ultraThinMaterial, in: shape)
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+}
+
+/// 无彩色背景光晕，用于让玻璃材质能透出背景层次。
+struct GlassAmbientOrb: View {
+    let scheme: ColorScheme
+    let size: CGFloat
+
+    var body: some View {
+        Circle()
+            .fill(
+                RadialGradient(
+                    colors: [
+                        scheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.78),
+                        .clear,
+                    ],
+                    center: .center,
+                    startRadius: 0,
+                    endRadius: size * 0.5
+                )
+            )
+            .frame(width: size, height: size)
+            .blur(radius: 36)
+            .allowsHitTesting(false)
+    }
+}
+
 extension View {
+    func liquidGlassPanel(_ scheme: ColorScheme, cornerRadius: CGFloat) -> some View {
+        modifier(LiquidGlassPanel(scheme: scheme, cornerRadius: cornerRadius))
+    }
+
+    func paperCard(_ scheme: ColorScheme, cornerRadius: CGFloat = 14) -> some View {
+        modifier(PaperCardModifier(scheme: scheme, cornerRadius: cornerRadius))
+    }
+
     func swipeBack(enabled: Bool = true, onBack: @escaping () -> Void) -> some View {
         modifier(SwipeBackGesture(enabled: enabled, onBack: onBack))
     }
@@ -183,13 +313,13 @@ extension View {
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(
                 Capsule()
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.9)
+                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.6)
             )
             .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.36 : 0.08),
-                radius: 14,
+                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.07),
+                radius: 8,
                 x: 0,
-                y: 6
+                y: 3
             )
     }
 
@@ -199,13 +329,13 @@ extension View {
             .background(.ultraThinMaterial, in: Circle())
             .overlay(
                 Circle()
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.9)
+                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.6)
             )
             .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.36 : 0.09),
-                radius: 12,
+                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.07),
+                radius: 8,
                 x: 0,
-                y: 5
+                y: 3
             )
     }
 
@@ -215,13 +345,13 @@ extension View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.8)
+                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.5)
             )
             .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.28 : 0.05),
-                radius: 10,
+                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05),
+                radius: 8,
                 x: 0,
-                y: 4
+                y: 3
             )
     }
 
@@ -231,7 +361,13 @@ extension View {
             .background(.ultraThinMaterial, in: Capsule())
             .overlay(
                 Capsule()
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.75)
+                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.5)
+            )
+            .shadow(
+                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.07),
+                radius: 8,
+                x: 0,
+                y: 3
             )
     }
 }

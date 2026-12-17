@@ -239,7 +239,7 @@ struct SearchView: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AppTheme.card(scheme))
+                .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
         )
         .padding(.horizontal, 18)
 
@@ -263,7 +263,7 @@ struct SearchView: View {
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 5.5)
                                 .background(
-                                    Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                                    Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
                                 )
                         }
                         .buttonStyle(.plain)
@@ -300,7 +300,7 @@ struct SearchView: View {
                 .foregroundColor(timeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5.5)
-                .background(Capsule().fill(AppTheme.card(scheme)))
+                .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
             }
             .padding(.trailing, 18)
         }
@@ -322,8 +322,9 @@ struct SearchView: View {
                             .background {
                                 if active {
                                     Capsule()
-                                        .fill(AppTheme.card(scheme))
-                                        .overlay(Capsule().stroke(AppTheme.stroke(scheme), lineWidth: 0.7))
+                                        .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
+                                        .overlay(Capsule().stroke(AppTheme.stroke(scheme), lineWidth: 0.6))
+                                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
                                 }
                             }
                     }
@@ -358,7 +359,7 @@ struct SearchView: View {
                                     if active {
                                         Capsule().fill(AppTheme.accent(scheme))
                                     } else {
-                                        Capsule().fill(AppTheme.card(scheme))
+                                        Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
                                     }
                                 }
                         }
@@ -388,7 +389,7 @@ struct SearchView: View {
             .foregroundColor(AppTheme.textDim(scheme))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(AppTheme.card(scheme)))
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
             .padding(.horizontal, 18)
             .padding(.bottom, 8)
         }
@@ -577,7 +578,7 @@ struct SearchView: View {
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppTheme.card(scheme)))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
 
                         Button {
                             startTagSearch(reset: true)
@@ -611,7 +612,7 @@ struct SearchView: View {
                                     .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 5.5)
-                                    .background(Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme)))
+                                    .background(Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -645,7 +646,7 @@ struct SearchView: View {
                             .foregroundColor(tagTimeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5.5)
-                            .background(Capsule().fill(AppTheme.card(scheme)))
+                            .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
                         }
                     }
 
@@ -667,7 +668,7 @@ struct SearchView: View {
                                         .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 5.5)
-                                        .background(Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme)))
+                                        .background(Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -675,7 +676,7 @@ struct SearchView: View {
                     }
                 }
                 .padding(14)
-                .glassCard(scheme, cornerRadius: 16)
+                .paperCard(scheme, cornerRadius: 16)
                 .padding(.horizontal, 18)
 
                 // 官方分组标签选择器
@@ -864,7 +865,7 @@ struct SearchView: View {
             }
         }
         .padding(12)
-        .glassCard(scheme, cornerRadius: 14)
+        .paperCard(scheme, cornerRadius: 14)
     }
 
     private func toggleSelectedTag(_ tag: String) {
@@ -993,7 +994,7 @@ struct SearchView: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AppTheme.card(scheme))
+                .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
         )
     }
 
@@ -1357,7 +1358,7 @@ struct ScopedSearchView: View {
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
                                         .background(
-                                            Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                                            Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
                                         )
                                 }
                                 .buttonStyle(.plain)
@@ -1392,7 +1393,7 @@ struct ScopedSearchView: View {
                         .foregroundColor(timeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(AppTheme.card(scheme)))
+                        .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
                     }
                     .padding(.trailing, 18)
                 }

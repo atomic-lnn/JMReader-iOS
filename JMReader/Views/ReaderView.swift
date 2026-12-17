@@ -120,7 +120,7 @@ struct ReaderView: View {
                         Task { await openChapter(chapterIndex, targetPage: currentPage) }
                     } label: {
                         Text("重试")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                             .foregroundColor(AppTheme.accentForeground(barScheme))
                             .padding(.horizontal, 24)
                             .padding(.vertical, 10)
@@ -583,7 +583,7 @@ struct ReaderView: View {
                     Task { await openChapter(chapterIndex + 1, targetPage: 1) }
                 } label: {
                     Text("继续阅读下一话 →")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundColor(AppTheme.accentForeground(scheme))
                         .padding(.horizontal, 22)
                         .padding(.vertical, 10)
@@ -612,7 +612,7 @@ struct ReaderView: View {
     private var sliceHintBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "rectangle.split.1x2")
-                .font(.caption.weight(.semibold))
+                .font(.caption)
                 .foregroundColor(.orange)
 
             Text(autoStitchSlices ? "检测到切片长图，已自动拼合碎片" : "检测到切片长图，建议切换连续滚动")
@@ -633,7 +633,7 @@ struct ReaderView: View {
                 loadWindow(around: currentPage)
             } label: {
                 Text("连续滚动")
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundColor(AppTheme.accentForeground(barScheme))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
@@ -647,7 +647,7 @@ struct ReaderView: View {
                 }
             } label: {
                 Image(systemName: "xmark")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption2.weight(.medium))
                     .foregroundColor(AppTheme.textDim(barScheme))
                     .padding(4)
             }
@@ -682,7 +682,7 @@ struct ReaderView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(config.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                     .foregroundColor(AppTheme.text(barScheme))
                     .lineLimit(1)
                 if chapterIndex < config.chapters.count {
@@ -912,7 +912,7 @@ struct ReaderView: View {
                 .disabled(chapterIndex <= 0)
 
                 Text("\(currentPage)")
-                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundColor(AppTheme.text(barScheme))
 
                 if totalPages > 1 {
@@ -1025,7 +1025,7 @@ struct ReaderView: View {
                                     Spacer()
                                     if idx == chapterIndex {
                                         Text("当前")
-                                            .font(.caption2.weight(.semibold))
+                                            .font(.caption2.weight(.medium))
                                             .foregroundColor(AppTheme.accentForeground(scheme))
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 3)

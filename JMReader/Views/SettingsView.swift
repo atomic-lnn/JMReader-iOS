@@ -23,409 +23,740 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                AppTheme.ambientBackground(scheme)
+        ZStack {
+            AppTheme.ambientBackground(scheme)
 
-                Form {
-                Section("禁漫官方账号") {
-                    if let user = store.userProfile {
+            // 无彩色环境光晕：让玻璃面板透出背景层次，不增加任何色彩。
+            GeometryReader { proxy in
+                GlassAmbientOrb(scheme: scheme, size: 230)
+                    .offset(x: proxy.size.width - 150, y: 92)
+                GlassAmbientOrb(scheme: scheme, size: 260)
+                    .offset(x: -140, y: 300)
+            }
+            .allowsHitTesting(false)
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    accountCard
+
+                    sectionLabel("阅读", top: 26)
+                    groupCard {
+                        pickerRow(
+                            title: "外观主题",
+                            hint: "纸白 / 墨黑，跟随系统外观",
+                            selection: Binding(
+                                get: { store.settings.theme },
+                                set: { val in store.updateSettings { $0.theme = val } }
+                            ),
+                            options: ThemePreference.allCases,
+                            optionTitle: { $0.title }
+                        )
+                        separator
+                        pickerRow(
+                            title: "默认阅读模式",
+                            hint: "连续滚动 · 单页 · 双页",
+                            selection: Binding(
+                                get: { store.settings.readerMode },
+                                set: { val in store.updateSettings { $0.readerMode = val } }
+                            ),
+                            options: ReaderMode.allCases,
+                            optionTitle: { $0.title }
+                        )
+                        separator
+                        pickerRow(
+                            title: "图片大小适配",
+                            hint: "适应宽度时阅读最省力",
+                            selection: Binding(
+                                get: { store.settings.imageScaleMode },
+                                set: { val in store.updateSettings { $0.imageScaleMode = val } }
+                            ),
+                            options: ImageScaleMode.allCases,
+                            optionTitle: { $0.title }
+                        )
+                    }
+
+                    sectionLabel("舒适度", top: 22)
+                    groupCard {
+                        pickerRow(
+                            title: "连续滚动页间距",
+                            hint: "画面之间的留白密度",
+                            selection: Binding(
+                                get: { store.settings.pageSpacing },
+                                set: { val in store.updateSettings { $0.pageSpacing = val } }
+                            ),
+                            options: PageSpacingMode.allCases,
+                            optionTitle: { $0.title }
+                        )
+                        separator
+                        stepperRow(
+                            title: "画面宽度占比",
+                            hint: "降低比例可在两侧留出呼吸空间",
+                            value: store.settings.readerWidthPercent,
+                            range: 60...100,
+                            step: 5,
+                            display: "\(store.settings.readerWidthPercent)%",
+                            onCommit: { val in store.updateSettings { $0.readerWidthPercent = val } }
+                        )
+                        separator
+                        stepperRow(
+                            title: "预取页数",
+                            hint: "数值越大翻页越顺滑，也会占用更多内存",
+                            value: store.settings.preloadPages,
+                            range: 1...8,
+                            step: 1,
+                            display: "\(store.settings.preloadPages) 页",
+                            onCommit: { val in store.updateSettings { $0.preloadPages = val } }
+                        )
+                        separator
+                        toggleRow(
+                            title: "自动记录阅读进度",
+                            hint: "再次打开时回到上次位置",
+                            isOn: Binding(
+                                get: { store.settings.recordHistory },
+                                set: { val in store.updateSettings { $0.recordHistory = val } }
+                            )
+                        )
+                        separator
+                        toggleRow(
+                            title: "阅读时屏幕常亮",
+                            hint: "翻阅长篇时避免频繁锁屏",
+                            isOn: Binding(
+                                get: { store.settings.keepScreenAwake },
+                                set: { val in store.updateSettings { $0.keepScreenAwake = val } }
+                            )
+                        )
+                        separator
+                        toggleRow(
+                            title: "深色模式压暗图片",
+                            hint: "夜间降低亮图刺激",
+                            isOn: Binding(
+                                get: { store.settings.dimImagesInDarkMode },
+                                set: { val in store.updateSettings { $0.dimImagesInDarkMode = val } }
+                            )
+                        )
+                    }
+
+                    sectionLabel("隐私与便捷", top: 22)
+                    groupCard {
+                        toggleRow(
+                            title: "Face ID / 设备密码应用锁",
+                            hint: "打开 App 时需要验证身份",
+                            isOn: Binding(
+                                get: { store.settings.enableAppLock },
+                                set: { val in store.updateSettings { $0.enableAppLock = val } }
+                            )
+                        )
+                        separator
+                        toggleRow(
+                            title: "剪贴板车号自动识别",
+                            hint: "复制车号后回到 App 自动提示直达",
+                            isOn: Binding(
+                                get: { store.settings.clipboardCodeDetect },
+                                set: { val in store.updateSettings { $0.clipboardCodeDetect = val } }
+                            )
+                        )
+                    }
+
+                    sectionLabel("网络与域名", top: 22)
+                    groupCard {
+                        toggleRow(
+                            title: "启动时自动刷新域名",
+                            hint: "保持线路列表处于最新状态",
+                            isOn: Binding(
+                                get: { store.settings.autoRefreshDomains },
+                                set: { val in store.updateSettings { $0.autoRefreshDomains = val } }
+                            )
+                        )
+                        separator
+                        buttonRow(
+                            title: "刷新动态域名列表",
+                            hint: isRefreshingDomains
+                                ? "正在从云端获取可用线路…"
+                                : (store.lastDomainRefreshDate.map { "上次刷新：\($0.formatted(.relative(presentation: .named)))" } ?? "手动获取一次最新线路"),
+                            showsProgress: isRefreshingDomains,
+                            action: refreshDynamicDomains
+                        )
+                        separator
+                        buttonRow(
+                            title: "节点与图床测速优选…",
+                            hint: "并发测试全部线路，优先使用最快的节点",
+                            showsChevron: true,
+                            action: { showingDomainProbe = true }
+                        )
+                        separator
                         VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 12) {
-                                Circle()
-                                    .fill(AppTheme.accent(scheme))
-                                    .frame(width: 44, height: 44)
-                                    .overlay(
-                                        Text(String(user.displayName.prefix(1)).uppercased())
-                                            .font(.headline.weight(.bold))
-                                            .foregroundColor(AppTheme.accentForeground(scheme))
-                                    )
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(user.displayName)
-                                            .font(.headline)
-                                            .foregroundColor(AppTheme.text(scheme))
-                                        if user.level > 0 {
-                                            Text("Lv.\(user.level)")
-                                                .font(.caption2.weight(.semibold))
-                                                .foregroundColor(AppTheme.accentForeground(scheme))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(Capsule().fill(AppTheme.accent(scheme)))
-                                        }
-                                    }
-                                    Text(accountSubtitle(user))
-                                        .font(.caption)
-                                        .foregroundColor(AppTheme.textDim(scheme))
-                                }
-                                Spacer()
-                            }
-
-                            if !user.isAVSOnly && (user.coin > 0 || user.albumFavoritesMax > 0) {
-                                HStack(spacing: 14) {
-                                    Text("J币 \(user.coin)")
-                                        .font(.caption.monospacedDigit())
-                                        .foregroundColor(AppTheme.textDim(scheme))
-                                    if user.albumFavoritesMax > 0 {
-                                        Text("云端收藏 \(user.albumFavorites)/\(user.albumFavoritesMax)")
-                                            .font(.caption.monospacedDigit())
-                                            .foregroundColor(AppTheme.textDim(scheme))
-                                    }
-                                    if !user.levelName.isEmpty {
-                                        Text(user.levelName)
-                                            .font(.caption)
-                                            .foregroundColor(AppTheme.textDim(scheme))
-                                    }
-                                }
-                            }
+                            TextField("自定义 API 域名（逗号分隔，留空用内置）", text: $apiDomainsText)
+                                .font(.system(size: 15))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Rectangle()
+                                .fill(AppTheme.text(scheme).opacity(0.07))
+                                .frame(height: 1)
+                            TextField("自定义图片域名（逗号分隔，留空用内置）", text: $imageDomainsText)
+                                .font(.system(size: 15))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
                         }
-                        .padding(.vertical, 4)
-
-                        if !user.isAVSOnly && !user.uid.isEmpty {
-                            Button {
-                                Task { await performDailyCheckin() }
-                            } label: {
-                                HStack {
-                                    Label("每日签到领 J 币", systemImage: "calendar.badge.checkmark")
-                                    Spacer()
-                                    if isCheckingIn {
-                                        ProgressView().scaleEffect(0.8)
-                                    }
-                                }
-                            }
-                            .disabled(isCheckingIn)
-                        }
-
-                        Button(role: .destructive) {
-                            showingLogoutConfirm = true
-                        } label: {
-                            Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } else {
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 12)
+                        separator
                         Button {
-                            showingLoginSheet = true
+                            store.updateSettings {
+                                $0.apiDomains = apiDomainsText.trimmingCharacters(in: .whitespacesAndNewlines)
+                                $0.imageDomains = imageDomainsText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            }
+                            alertMessage = "域名设置已保存，下次请求立即生效。"
                         } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "person.crop.circle.badge.plus")
-                                    .font(.title2)
-                                    .foregroundColor(AppTheme.text(scheme))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("登录禁漫官方账号")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundColor(AppTheme.text(scheme))
-                                    Text("解锁仅登录可见本子、云端收藏夹、点赞与每日签到")
-                                        .font(.caption)
-                                        .foregroundColor(AppTheme.textDim(scheme))
+                            Text("应用域名设置")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(GlassRowPressStyle())
+                    }
+
+                    sectionLabel("存储与数据", top: 22)
+                    groupCard {
+                        infoRow(
+                            title: "图片缓存",
+                            hint: "清理后再次阅读时会重新下载",
+                            value: "\(formatBytes(store.cacheSizeBytes)) · \(store.cacheFileCount) 文件"
+                        )
+                        separator
+                        pickerRow(
+                            title: "图片缓存上限",
+                            hint: "超出后会自动清理较久未用的图片",
+                            selection: Binding(
+                                get: { store.settings.cacheLimitMB },
+                                set: { val in
+                                    store.updateSettings { $0.cacheLimitMB = val }
+                                    Task { await store.trimCacheIfNeeded() }
                                 }
+                            ),
+                            options: [256, 512, 1024, 2048, 0],
+                            optionTitle: { $0 == 0 ? "不限" : ($0 >= 1024 ? "\($0 / 1024) GB" : "\($0) MB") }
+                        )
+                        separator
+                        buttonRow(
+                            title: "清空图片缓存",
+                            hint: "不影响离线下载的漫画",
+                            tint: .red,
+                            action: {
+                                Task {
+                                    CoverMemoryCache.shared.clear()
+                                    PageMemoryCache.shared.clear()
+                                    await store.clearCache()
+                                    alertMessage = "图片缓存已清空（不影响离线下载的漫画）。"
+                                }
+                            }
+                        )
+                        separator
+                        buttonRow(
+                            title: "清空阅读历史",
+                            hint: "仅移除本地阅读记录",
+                            tint: .red,
+                            action: {
+                                store.clearHistory()
+                                alertMessage = "阅读历史已清空。"
+                            }
+                        )
+                    }
+
+                    sectionLabel("备份与跨端同步", top: 22)
+                    groupCard {
+                        buttonRow(
+                            title: "导出备份（JSON）…",
+                            hint: "包含收藏、作者与阅读进度",
+                            action: exportBackup
+                        )
+                        separator
+                        buttonRow(
+                            title: "导入备份（兼容 Windows 桌面版）…",
+                            hint: "与电脑版、Android 版备份格式互通",
+                            action: { showingImporter = true }
+                        )
+                    }
+
+                    sectionLabel("关于", top: 22)
+                    groupCard {
+                        infoRow(
+                            title: "版本",
+                            hint: "JMReader for iOS · 原生 SwiftUI",
+                            value: "v\(appVersion)"
+                        )
+                        separator
+                        buttonRow(
+                            title: "检查 GitHub 更新",
+                            hint: "前往 Releases 获取最新安装包",
+                            showsProgress: isCheckingUpdate,
+                            action: { Task { await checkGitHubUpdate() } }
+                        )
+                    }
+
+                    Text("JMReader · 原生 iOS")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(AppTheme.text(scheme).opacity(0.26))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 22)
+                        .padding(.bottom, 12)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 96)
+            }
+        }
+        .onAppear {
+            apiDomainsText = store.settings.apiDomains
+            imageDomainsText = store.settings.imageDomains
+            Task { await store.refreshCacheStats() }
+        }
+        .fileExporter(
+            isPresented: $showingExporter,
+            document: backupDoc,
+            contentType: .json,
+            defaultFilename: "jmreader-backup"
+        ) { result in
+            switch result {
+            case .success:
+                alertMessage = "备份已导出，可在 Windows 电脑版 JMReader 中直接导入。"
+            case .failure(let err):
+                alertMessage = "导出失败：\(err.localizedDescription)"
+            }
+        }
+        .fileImporter(
+            isPresented: $showingImporter,
+            allowedContentTypes: [.json]
+        ) { result in
+            switch result {
+            case .success(let url):
+                let granted = url.startAccessingSecurityScopedResource()
+                defer {
+                    if granted { url.stopAccessingSecurityScopedResource() }
+                }
+                do {
+                    let data = try Data(contentsOf: url)
+                    let stats = try store.importBackupData(data)
+                    let authorPart = stats.favoriteAuthors > 0 ? " · \(stats.favoriteAuthors) 位作者" : ""
+                    alertMessage = "导入成功：\(stats.favorites) 条收藏\(authorPart) · \(stats.history) 条历史"
+                } catch {
+                    alertMessage = "导入失败：\(error.localizedDescription)"
+                }
+            case .failure(let err):
+                alertMessage = "选择文件失败：\(err.localizedDescription)"
+            }
+        }
+        .alert("提示", isPresented: Binding(
+            get: { alertMessage != nil },
+            set: { if !$0 { alertMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(alertMessage ?? "")
+        }
+        .sheet(isPresented: $showingDomainProbe) {
+            DomainProbeSheet()
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showingLoginSheet) {
+            LoginSheetView()
+                .environmentObject(store)
+        }
+        .confirmationDialog("确定退出当前禁漫账号？", isPresented: $showingLogoutConfirm, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) {
+                store.logout()
+                alertMessage = "已退出登录并清除本机钥匙串会话。"
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("退出后仅清除本机登录凭证，本地书架、历史与离线下载不受影响。")
+        }
+    }
+
+    // MARK: - 页面组件
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(Date.now, format: .dateTime.month().day().weekday())
+                .font(.system(size: 11))
+                .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+            Text("我的")
+                .font(.system(size: 36, weight: .medium))
+                .foregroundColor(AppTheme.text(scheme))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
+    }
+
+    private var accountCard: some View {
+        Group {
+            if let user = store.userProfile {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        avatarView(user)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(user.displayName)
+                                    .font(.system(size: 19, weight: .medium))
+                                    .foregroundColor(AppTheme.text(scheme))
+                                if user.level > 0 {
+                                    Text("Lv.\(user.level)")
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(AppTheme.text(scheme).opacity(0.66))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(AppTheme.text(scheme).opacity(0.07)))
+                                }
+                            }
+                            Text(accountSubtitle(user))
+                                .font(.system(size: 11.5))
+                                .foregroundColor(AppTheme.text(scheme).opacity(0.46))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+
+                    if !user.isAVSOnly && (user.coin > 0 || user.albumFavoritesMax > 0) {
+                        HStack(spacing: 0) {
+                            statBlock(value: "\(user.coin)", label: "J币")
+                            if user.albumFavoritesMax > 0 {
+                                statBlock(value: "\(user.albumFavorites)", label: "云端收藏")
+                            }
+                            if !user.levelName.isEmpty {
+                                statBlock(value: user.levelName, label: "当前等级")
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    if !user.isAVSOnly && !user.uid.isEmpty {
+                        Button {
+                            Task { await performDailyCheckin() }
+                        } label: {
+                            HStack(spacing: 9) {
+                                Image(systemName: "calendar.badge.checkmark")
+                                    .font(.system(size: 14))
+                                Text("每日签到领 J 币")
+                                    .font(.system(size: 13.5))
                                 Spacer()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption)
-                                    .foregroundColor(AppTheme.textDim(scheme))
+                                if isCheckingIn {
+                                    ProgressView()
+                                        .scaleEffect(0.8)
+                                } else {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .regular))
+                                        .foregroundColor(AppTheme.text(scheme).opacity(0.3))
+                                }
                             }
-                            .padding(.vertical, 4)
+                            .foregroundColor(AppTheme.text(scheme))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .background(
+                                AppTheme.text(scheme).opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .strokeBorder(AppTheme.text(scheme).opacity(0.05), lineWidth: 1)
+                            )
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
-
-                Section("外观与阅读") {
-                    Picker("配色主题", selection: Binding(
-                        get: { store.settings.theme },
-                        set: { val in store.updateSettings { $0.theme = val } }
-                    )) {
-                        ForEach(ThemePreference.allCases) { t in
-                            Text(t.title).tag(t)
-                        }
-                    }
-
-                    Picker("默认阅读模式", selection: Binding(
-                        get: { store.settings.readerMode },
-                        set: { val in store.updateSettings { $0.readerMode = val } }
-                    )) {
-                        ForEach(ReaderMode.allCases) { m in
-                            Text(m.title).tag(m)
-                        }
-                    }
-
-                    Picker("图片大小适配", selection: Binding(
-                        get: { store.settings.imageScaleMode },
-                        set: { val in store.updateSettings { $0.imageScaleMode = val } }
-                    )) {
-                        ForEach(ImageScaleMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-
-                    Picker("连续滚动页间距", selection: Binding(
-                        get: { store.settings.pageSpacing },
-                        set: { val in store.updateSettings { $0.pageSpacing = val } }
-                    )) {
-                        ForEach(PageSpacingMode.allCases) { sp in
-                            Text(sp.title).tag(sp)
-                        }
-                    }
-
-                    Stepper(
-                        "画面宽度占比：\(store.settings.readerWidthPercent)%",
-                        value: Binding(
-                            get: { store.settings.readerWidthPercent },
-                            set: { val in store.updateSettings { $0.readerWidthPercent = val } }
-                        ),
-                        in: 60...100,
-                        step: 5
-                    )
-
-                    Stepper(
-                        "预取页数：\(store.settings.preloadPages) 页",
-                        value: Binding(
-                            get: { store.settings.preloadPages },
-                            set: { val in store.updateSettings { $0.preloadPages = val } }
-                        ),
-                        in: 1...8
-                    )
-
-                    Toggle("自动记录阅读进度", isOn: Binding(
-                        get: { store.settings.recordHistory },
-                        set: { val in store.updateSettings { $0.recordHistory = val } }
-                    ))
-
-                    Toggle("阅读时屏幕常亮", isOn: Binding(
-                        get: { store.settings.keepScreenAwake },
-                        set: { val in store.updateSettings { $0.keepScreenAwake = val } }
-                    ))
-
-                    Toggle("深色模式压暗图片", isOn: Binding(
-                        get: { store.settings.dimImagesInDarkMode },
-                        set: { val in store.updateSettings { $0.dimImagesInDarkMode = val } }
-                    ))
-                }
-                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
-
-                Section("隐私与便捷") {
-                    Toggle("Face ID / 设备密码应用锁", isOn: Binding(
-                        get: { store.settings.enableAppLock },
-                        set: { val in store.updateSettings { $0.enableAppLock = val } }
-                    ))
-
-                    Toggle("剪贴板车号自动识别", isOn: Binding(
-                        get: { store.settings.clipboardCodeDetect },
-                        set: { val in store.updateSettings { $0.clipboardCodeDetect = val } }
-                    ))
-                }
-                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
-
-                Section {
-                    Toggle("启动时自动刷新域名", isOn: Binding(
-                        get: { store.settings.autoRefreshDomains },
-                        set: { val in store.updateSettings { $0.autoRefreshDomains = val } }
-                    ))
-
-                    Button {
-                        guard !isRefreshingDomains else { return }
-                        isRefreshingDomains = true
-                        Task {
-                            let list = await store.refreshDynamicDomainsIfNeeded(force: true)
-                            isRefreshingDomains = false
-                            if let list, !list.isEmpty {
-                                alertMessage = "已更新 \(list.count) 条最新 API 域名。"
-                            } else {
-                                alertMessage = "动态域名刷新失败，将继续使用内置备用域名。"
-                            }
-                        }
-                    } label: {
-                        HStack {
-                            Text("刷新动态域名列表")
-                            Spacer()
-                            if isRefreshingDomains {
-                                ProgressView()
-                            } else if let date = store.lastDomainRefreshDate {
-                                Text(date, style: .relative)
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                    }
-
-                    Button("节点与图床测速优选…") {
-                        showingDomainProbe = true
-                    }
-
-                    TextField("自定义 API 域名（逗号分隔，留空用内置）", text: $apiDomainsText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    TextField("自定义图片域名（逗号分隔，留空用内置）", text: $imageDomainsText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-
-                    Button("应用域名设置") {
-                        store.updateSettings {
-                            $0.apiDomains = apiDomainsText.trimmingCharacters(in: .whitespacesAndNewlines)
-                            $0.imageDomains = imageDomainsText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        }
-                        alertMessage = "域名设置已保存，下次请求立即生效。"
-                    }
-                } header: {
-                    Text("网络与域名")
-                } footer: {
-                    Text("默认内置多组可用域名并支持云端加密列表热更新与测速优选，留空即可。")
-                }
-                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
-
-                Section("存储与数据") {
-                    HStack {
-                        Text("图片缓存")
-                        Spacer()
-                        Text("\(formatBytes(store.cacheSizeBytes)) · \(store.cacheFileCount) 文件")
-                            .foregroundColor(.secondary)
-                    }
-
-                    Picker("图片缓存上限", selection: Binding(
-                        get: { store.settings.cacheLimitMB },
-                        set: { val in
-                            store.updateSettings { $0.cacheLimitMB = val }
-                            Task { await store.trimCacheIfNeeded() }
-                        }
-                    )) {
-                        Text("256 MB").tag(256)
-                        Text("512 MB").tag(512)
-                        Text("1 GB").tag(1024)
-                        Text("2 GB").tag(2048)
-                        Text("不限").tag(0)
-                    }
-
-                    Button("清空图片缓存", role: .destructive) {
-                        Task {
-                            CoverMemoryCache.shared.clear()
-                            PageMemoryCache.shared.clear()
-                            await store.clearCache()
-                            alertMessage = "图片缓存已清空（不影响离线下载的漫画）。"
-                        }
-                    }
-
-                    Button("清空阅读历史", role: .destructive) {
-                        store.clearHistory()
-                        alertMessage = "阅读历史已清空。"
-                    }
-                }
-                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
-
-                Section {
-                    Button("导出备份（JSON）…") {
-                        do {
-                            backupDoc = BackupDocument(data: try store.exportBackupData())
-                            showingExporter = true
-                        } catch {
-                            alertMessage = "导出失败：\(error.localizedDescription)"
-                        }
-                    }
-
-                    Button("导入备份（兼容 Windows 桌面版）…") {
-                        showingImporter = true
-                    }
-                } header: {
-                    Text("备份与跨端同步")
-                } footer: {
-                    Text("与电脑版、Android 版 JMReader 备份格式互通，可互相导入作品收藏、收藏作者与阅读进度。")
-                }
-                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
-
-                Section("关于") {
-                    HStack {
-                        Text("版本")
-                        Spacer()
-                        Text("v\(appVersion) (iOS 原生版)")
-                            .foregroundColor(.secondary)
+                        .buttonStyle(GlassRowPressStyle())
+                        .disabled(isCheckingIn)
                     }
 
                     Button {
-                        Task { await checkGitHubUpdate() }
+                        showingLogoutConfirm = true
                     } label: {
-                        HStack {
-                            Text("检查 GitHub 更新")
-                            Spacer()
-                            if isCheckingUpdate {
-                                ProgressView()
-                            }
+                        Text("退出登录")
+                            .font(.system(size: 13))
+                            .foregroundColor(AppTheme.text(scheme).opacity(0.5))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(GlassRowPressStyle())
+                }
+                .padding(16)
+            } else {
+                Button {
+                    showingLoginSheet = true
+                } label: {
+                    HStack(spacing: 12) {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(AppTheme.text(scheme).opacity(0.06))
+                            .frame(width: 48, height: 48)
+                            .overlay(
+                                Image(systemName: "person.crop.circle.badge.plus")
+                                    .font(.system(size: 19, weight: .regular))
+                                    .foregroundColor(AppTheme.text(scheme).opacity(0.62))
+                            )
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("登录禁漫官方账号")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundColor(AppTheme.text(scheme))
+                            Text("解锁仅登录可见本子、云端收藏夹、点赞与每日签到")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                                .lineLimit(2)
                         }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundColor(AppTheme.text(scheme).opacity(0.3))
+                    }
+                    .padding(16)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(GlassRowPressStyle())
+            }
+        }
+        .liquidGlassPanel(scheme, cornerRadius: 30)
+    }
+
+    private func avatarView(_ user: JMUserProfile) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(AppTheme.text(scheme).opacity(0.06))
+            if !user.photo.isEmpty, let url = URL(string: user.photo) {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Text(String(user.displayName.prefix(1)).uppercased())
+                            .font(.system(size: 19))
+                            .foregroundColor(AppTheme.text(scheme).opacity(0.66))
                     }
                 }
-                .listRowBackground(Rectangle().fill(.ultraThinMaterial))
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            } else {
+                Text(String(user.displayName.prefix(1)).uppercased())
+                    .font(.system(size: 19))
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.66))
             }
-            .scrollContentBackground(.hidden)
-            .safeAreaInset(edge: .bottom) {
-                Color.clear.frame(height: 80)
+        }
+        .frame(width: 48, height: 48)
+    }
+
+    private func statBlock(value: String, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(AppTheme.text(scheme))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(.system(size: 10.5))
+                .foregroundColor(AppTheme.text(scheme).opacity(0.44))
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func sectionLabel(_ title: String, top: CGFloat) -> some View {
+        Text(title)
+            .font(.system(size: 11.5))
+            .foregroundColor(AppTheme.text(scheme).opacity(0.38))
+            .padding(.leading, 8)
+            .padding(.top, top)
+            .padding(.bottom, 8)
+    }
+
+    private func groupCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .liquidGlassPanel(scheme, cornerRadius: 26)
+    }
+
+    private var separator: some View {
+        Rectangle()
+            .fill(AppTheme.text(scheme).opacity(0.07))
+            .frame(height: 1)
+            .padding(.horizontal, 15)
+    }
+
+    // MARK: - 行组件
+
+    private func infoRow(title: String, hint: String, value: String) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(AppTheme.text(scheme))
+                Text(hint)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
             }
-            }
-            .navigationTitle("我的")
-            .navigationBarTitleDisplayMode(.large)
-            .onAppear {
-                apiDomainsText = store.settings.apiDomains
-                imageDomainsText = store.settings.imageDomains
-                Task { await store.refreshCacheStats() }
-            }
-            .fileExporter(
-                isPresented: $showingExporter,
-                document: backupDoc,
-                contentType: .json,
-                defaultFilename: "jmreader-backup"
-            ) { result in
-                switch result {
-                case .success:
-                    alertMessage = "备份已导出，可在 Windows 电脑版 JMReader 中直接导入。"
-                case .failure(let err):
-                    alertMessage = "导出失败：\(err.localizedDescription)"
+            Spacer()
+            Text(value)
+                .font(.system(size: 12.5))
+                .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 12)
+    }
+
+    private func buttonRow(
+        title: String,
+        hint: String,
+        tint: Color? = nil,
+        showsProgress: Bool = false,
+        showsChevron: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15))
+                        .foregroundColor(tint ?? AppTheme.text(scheme))
+                    Text(hint)
+                        .font(.system(size: 11.5))
+                        .foregroundColor((tint ?? AppTheme.text(scheme)).opacity(0.42))
+                }
+                Spacer()
+                if showsProgress {
+                    ProgressView()
+                        .scaleEffect(0.85)
+                } else if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(AppTheme.text(scheme).opacity(0.3))
                 }
             }
-            .fileImporter(
-                isPresented: $showingImporter,
-                allowedContentTypes: [.json]
-            ) { result in
-                switch result {
-                case .success(let url):
-                    let granted = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if granted { url.stopAccessingSecurityScopedResource() }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(GlassRowPressStyle())
+    }
+
+    private func toggleRow(title: String, hint: String, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(AppTheme.text(scheme))
+                Text(hint)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+            }
+        }
+        .toggleStyle(SwitchToggleStyle(tint: AppTheme.text(scheme)))
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11)
+    }
+
+    private func pickerRow<Option: Hashable>(
+        title: String,
+        hint: String,
+        selection: Binding<Option>,
+        options: [Option],
+        optionTitle: @escaping (Option) -> String
+    ) -> some View {
+        Menu {
+            ForEach(options, id: \.self) { option in
+                Button {
+                    selection.wrappedValue = option
+                } label: {
+                    if selection.wrappedValue == option {
+                        Label(optionTitle(option), systemImage: "checkmark")
+                    } else {
+                        Text(optionTitle(option))
                     }
-                    do {
-                        let data = try Data(contentsOf: url)
-                        let stats = try store.importBackupData(data)
-                        let authorPart = stats.favoriteAuthors > 0 ? " · \(stats.favoriteAuthors) 位作者" : ""
-                        alertMessage = "导入成功：\(stats.favorites) 条收藏\(authorPart) · \(stats.history) 条历史"
-                    } catch {
-                        alertMessage = "导入失败：\(error.localizedDescription)"
-                    }
-                case .failure(let err):
-                    alertMessage = "选择文件失败：\(err.localizedDescription)"
                 }
             }
-            .alert("提示", isPresented: Binding(
-                get: { alertMessage != nil },
-                set: { if !$0 { alertMessage = nil } }
-            )) {
-                Button("好", role: .cancel) {}
-            } message: {
-                Text(alertMessage ?? "")
-            }
-            .sheet(isPresented: $showingDomainProbe) {
-                DomainProbeSheet()
-                    .environmentObject(store)
-            }
-            .sheet(isPresented: $showingLoginSheet) {
-                LoginSheetView()
-                    .environmentObject(store)
-            }
-            .confirmationDialog("确定退出当前禁漫账号？", isPresented: $showingLogoutConfirm, titleVisibility: .visible) {
-                Button("退出登录", role: .destructive) {
-                    store.logout()
-                    alertMessage = "已退出登录并清除本机钥匙串会话。"
+        } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15))
+                        .foregroundColor(AppTheme.text(scheme))
+                    Text(hint)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(AppTheme.text(scheme).opacity(0.42))
                 }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("退出后仅清除本机登录凭证，本地书架、历史与离线下载不受影响。")
+                Spacer()
+                Text(optionTitle(selection.wrappedValue))
+                    .font(.system(size: 12.5))
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.3))
             }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+    }
+
+    private func stepperRow(
+        title: String,
+        hint: String,
+        value: Int,
+        range: ClosedRange<Int>,
+        step: Int,
+        display: String,
+        onCommit: @escaping (Int) -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(AppTheme.text(scheme))
+                Text(hint)
+                    .font(.system(size: 11.5))
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+            }
+            Spacer()
+            Text(display)
+                .font(.system(size: 13).monospacedDigit())
+                .foregroundColor(AppTheme.text(scheme).opacity(0.55))
+            Stepper(
+                "",
+                value: Binding(get: { value }, set: onCommit),
+                in: range,
+                step: step
+            )
+            .labelsHidden()
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11)
+    }
+
+    // MARK: - 动作
+
+    private func refreshDynamicDomains() {
+        guard !isRefreshingDomains else { return }
+        isRefreshingDomains = true
+        Task {
+            let list = await store.refreshDynamicDomainsIfNeeded(force: true)
+            isRefreshingDomains = false
+            if let list, !list.isEmpty {
+                alertMessage = "已更新 \(list.count) 条最新 API 域名。"
+            } else {
+                alertMessage = "动态域名刷新失败，将继续使用内置备用域名。"
+            }
+        }
+    }
+
+    private func exportBackup() {
+        do {
+            backupDoc = BackupDocument(data: try store.exportBackupData())
+            showingExporter = true
+        } catch {
+            alertMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 
@@ -485,6 +816,18 @@ struct SettingsView: View {
         } catch {
             alertMessage = "检查更新失败：\(error.localizedDescription)"
         }
+    }
+}
+
+/// 玻璃行的按压缩放/底色反馈（0.16s，弹性克制）。
+private struct GlassRowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                Color.primary.opacity(configuration.isPressed ? 0.05 : 0)
+            )
+            .scaleEffect(configuration.isPressed ? 0.992 : 1)
+            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
     }
 }
 

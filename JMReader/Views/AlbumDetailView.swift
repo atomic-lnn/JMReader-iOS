@@ -266,7 +266,7 @@ struct AlbumDetailView: View {
                                         .foregroundColor(AppTheme.text(scheme))
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3.5)
-                                        .background(Capsule().fill(AppTheme.card(scheme)))
+                                        .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
                                     }
                                     .buttonStyle(.plain)
 
@@ -427,7 +427,7 @@ struct AlbumDetailView: View {
                             HStack(alignment: .center, spacing: 12) {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                                     Text("目录")
-                                        .font(.system(size: 20, weight: .bold))
+                                        .font(.system(size: 20, weight: .medium))
                                         .foregroundColor(AppTheme.text(scheme))
                                     Text("共 \(detail.chapters.count) 条")
                                         .font(.caption)
@@ -466,7 +466,10 @@ struct AlbumDetailView: View {
                                     .font(.subheadline)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
-                                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(AppTheme.card(scheme)))
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
+                                    )
                             }
 
                             if selectingChapters {
@@ -550,7 +553,7 @@ struct AlbumDetailView: View {
                                                     .foregroundColor(AppTheme.text(scheme))
                                                     .padding(.horizontal, 9)
                                                     .padding(.vertical, 4)
-                                                    .background(Capsule().fill(AppTheme.surface(scheme)))
+                                                    .background(Capsule().fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
                                             } else if isRead {
                                                 Image(systemName: "checkmark")
                                                     .font(.caption.weight(.semibold))
@@ -565,7 +568,7 @@ struct AlbumDetailView: View {
                                         .padding(.vertical, 13)
                                         .background(
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .fill(isCurrent ? AppTheme.card(scheme) : Color.clear)
+                                                .fill(isCurrent ? AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94) : Color.clear)
                                         )
                                     }
                                     .buttonStyle(.plain)
@@ -580,12 +583,13 @@ struct AlbumDetailView: View {
                             .padding(6)
                             .background(
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(AppTheme.surface(scheme))
+                                    .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .stroke(AppTheme.stroke(scheme), lineWidth: 0.7)
+                                    .stroke(AppTheme.stroke(scheme), lineWidth: 0.5)
                             )
+                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
                         }
                     }
                     .padding(.horizontal, 18)

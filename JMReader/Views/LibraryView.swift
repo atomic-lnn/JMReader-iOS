@@ -121,7 +121,10 @@ struct LibraryView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppTheme.card(scheme)))
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
+                        )
                         .padding(.horizontal, 18)
                         .padding(.bottom, 8)
                     }
@@ -137,7 +140,7 @@ struct LibraryView: View {
                                 }
                             } label: {
                                 Text(tabLabel(tab))
-                                    .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                                    .font(.system(size: 12.5, weight: active ? .medium : .regular))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                                     .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
@@ -147,8 +150,8 @@ struct LibraryView: View {
                                     .background {
                                         if active {
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(AppTheme.surface(scheme))
-                                                .shadow(color: Color.black.opacity(scheme == .dark ? 0.25 : 0.06), radius: 4, y: 1)
+                                                .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
+                                                .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
                                         }
                                     }
                             }
@@ -156,7 +159,10 @@ struct LibraryView: View {
                         }
                     }
                     .padding(3.5)
-                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(AppTheme.card(scheme)))
+                    .background(
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
+                    )
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
 
@@ -382,7 +388,7 @@ struct LibraryView: View {
                                     Spacer(minLength: 0)
                                 }
                                 .padding(12)
-                                .glassCard(scheme, cornerRadius: 16)
+                                .paperCard(scheme, cornerRadius: 16)
                             }
                             .buttonStyle(.plain)
                         }
@@ -467,7 +473,7 @@ struct LibraryView: View {
                                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                         } else {
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(AppTheme.card(scheme))
+                                                .fill(AppTheme.card(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
                                                 .frame(width: 52, height: 68)
                                                 .overlay(
                                                     Image(systemName: "person.fill")
@@ -478,7 +484,7 @@ struct LibraryView: View {
 
                                         VStack(alignment: .leading, spacing: 5) {
                                             Text(author.name)
-                                                .font(.subheadline.weight(.semibold))
+                                                .font(.subheadline)
                                                 .foregroundColor(AppTheme.text(scheme))
                                                 .lineLimit(2)
                                             Text("点击查看该作者全部作品")
@@ -505,7 +511,7 @@ struct LibraryView: View {
                                 .accessibilityLabel("取消收藏作者 \(author.name)")
                             }
                             .padding(10)
-                            .glassCard(scheme, cornerRadius: 14)
+                            .paperCard(scheme, cornerRadius: 14)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -580,7 +586,7 @@ struct LibraryView: View {
 
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(entry.title.isEmpty ? "JM\(entry.id)" : entry.title)
-                                            .font(.subheadline.weight(.semibold))
+                                            .font(.subheadline)
                                             .foregroundColor(AppTheme.text(scheme))
                                             .lineLimit(2)
 
@@ -597,7 +603,7 @@ struct LibraryView: View {
                                     Spacer()
                                 }
                                 .padding(10)
-                                .glassCard(scheme, cornerRadius: 14)
+                                .paperCard(scheme, cornerRadius: 14)
                             }
                             .buttonStyle(.plain)
                         }
@@ -768,7 +774,7 @@ struct LibraryView: View {
                                 }
                             }
                             .padding(14)
-                            .glassCard(scheme, cornerRadius: 16)
+                            .paperCard(scheme, cornerRadius: 16)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -826,7 +832,7 @@ struct LibraryView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .background(
-                    Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme))
+                    Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
                 )
         }
         .buttonStyle(.plain)
@@ -857,7 +863,7 @@ struct LibraryView: View {
                                 .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
-                                .background(Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme)))
+                                .background(Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
