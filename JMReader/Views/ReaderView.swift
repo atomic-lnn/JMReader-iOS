@@ -80,6 +80,7 @@ struct ReaderView: View {
     @State private var drawerTab: Int = 0
     @State private var keepAwake: Bool = true
     @State private var dimInDark: Bool = false
+    @State private var pendingProgressSave: Task<Void, Never>? = nil
 
     // 连续滚动模式下的缩放与水平拖拽
     @State private var scrollZoom: CGFloat = 1.0
@@ -193,6 +194,8 @@ struct ReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             pageTasks.values.forEach { $0.cancel() }
             pageTasks.removeAll()
+            pendingProgressSave?.cancel()
+            pendingProgressSave = nil
             saveCurrentProgress()
             store.flushSave()
             Task { await store.trimCacheIfNeeded(protectedPhotoId: nil) }
@@ -228,7 +231,7 @@ struct ReaderView: View {
                                 .onAppear {
                                     if pendingScrollTarget == nil && currentPage != pageNum {
                                         currentPage = pageNum
-                                        saveCurrentProgress()
+                                        scheduleProgressSave()
                                     }
                                     loadWindow(around: pageNum)
                                 }
@@ -375,7 +378,7 @@ struct ReaderView: View {
         .ignoresSafeArea()
         .onChange(of: currentPage) { page in
             loadWindow(around: page)
-            saveCurrentProgress()
+            scheduleProgressSave()
         }
     }
 
@@ -522,7 +525,7 @@ struct ReaderView: View {
             let imgRatio = img.size.width > 0 ? (img.size.height / img.size.width) : ratio
             Image(uiImage: img)
                 .resizable()
-                .interpolation(.high)
+                .interpolation(.medium)
                 .aspectRatio(contentMode: .fit)
                 .frame(width: pageWidth, height: max(40, pageWidth * imgRatio))
         } else if failedPages.contains(pageNum) {
@@ -585,7 +588,7 @@ struct ReaderView: View {
                 .buttonStyle(.plain)
             } else {
                 Button("返回详情") {
-                    saveCurrentProgress()
+                    flushProgressSave()
                     dismiss()
                 }
                 .font(.subheadline.weight(.medium))
@@ -664,7 +667,7 @@ struct ReaderView: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             Button {
-                saveCurrentProgress()
+                flushProgressSave()
                 dismiss()
             } label: {
                 Image(systemName: "arrow.left")
@@ -1192,7 +1195,7 @@ struct ReaderView: View {
                 let nextPage = groups[nextIdx].id
                 currentPage = nextPage
                 loadWindow(around: nextPage)
-                saveCurrentProgress()
+                scheduleProgressSave()
             } else if chapterIndex + 1 < config.chapters.count {
                 Task { await openChapter(chapterIndex + 1, targetPage: 1) }
             }
@@ -1202,7 +1205,7 @@ struct ReaderView: View {
                 let nextPage = groups[targetIdx].id
                 currentPage = nextPage
                 loadWindow(around: nextPage)
-                saveCurrentProgress()
+                scheduleProgressSave()
             } else if chapterIndex > 0 {
                 Task { await openChapter(chapterIndex - 1, targetPage: Int.max) }
             }
@@ -1212,7 +1215,7 @@ struct ReaderView: View {
     private func openChapter(_ index: Int, targetPage: Int) async {
         guard index >= 0 && index < config.chapters.count else { return }
         if totalPages > 0 {
-            saveCurrentProgress()
+            flushProgressSave()
         }
         chapterGen += 1
         let gen = chapterGen
@@ -1276,7 +1279,15 @@ struct ReaderView: View {
         let minAhead = (readMode == .double ? 4 : 2)
         let ahead = min(totalPages, center + max(preload + 1, minAhead))
         let behind = max(1, center - 2)
-        for p in behind...ahead {
+        var ordered: [Int] = [center]
+        let maxDelta = max(center - behind, ahead - center)
+        if maxDelta > 0 {
+            for delta in 1...maxDelta {
+                if center + delta <= ahead { ordered.append(center + delta) }
+                if center - delta >= behind { ordered.append(center - delta) }
+            }
+        }
+        for p in ordered {
             loadPage(p, force: false)
         }
         let lo = max(1, center - keepRadius)
@@ -1337,29 +1348,21 @@ struct ReaderView: View {
 
         pageTasks[pageNum] = Task {
             do {
-                let data = try await store.api.fetchPageData(
+                let ui = try await store.api.fetchPageImage(
                     photoId: pid,
                     imageName: imgName,
                     scrambleId: sid,
                     forceRefresh: forceRefresh
                 )
-                if Task.isCancelled { return }
-                let ui = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    ImageSizingHelper.decode(data, maxPixelDimension: 4096)
-                }.value
                 guard gen == chapterGen && !Task.isCancelled else { return }
                 pageTasks.removeValue(forKey: pageNum)
                 inFlightPages.remove(pageNum)
-                if let ui {
-                    if ui.size.width > 0 {
-                        pageAspectRatios[pageNum] = ui.size.height / ui.size.width
-                        pagePixelSizes[pageNum] = ui.size
-                    }
-                    loadedImages[pageNum] = ui
-                    failedPages.remove(pageNum)
-                } else {
-                    failedPages.insert(pageNum)
+                if ui.size.width > 0 {
+                    pageAspectRatios[pageNum] = ui.size.height / ui.size.width
+                    pagePixelSizes[pageNum] = ui.size
                 }
+                loadedImages[pageNum] = ui
+                failedPages.remove(pageNum)
             } catch {
                 guard gen == chapterGen && !Task.isCancelled else { return }
                 pageTasks.removeValue(forKey: pageNum)
@@ -1367,6 +1370,21 @@ struct ReaderView: View {
                 failedPages.insert(pageNum)
             }
         }
+    }
+
+    private func scheduleProgressSave() {
+        pendingProgressSave?.cancel()
+        pendingProgressSave = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 550_000_000)
+            guard !Task.isCancelled else { return }
+            saveCurrentProgress()
+        }
+    }
+
+    private func flushProgressSave() {
+        pendingProgressSave?.cancel()
+        pendingProgressSave = nil
+        saveCurrentProgress()
     }
 
     private func saveCurrentProgress() {

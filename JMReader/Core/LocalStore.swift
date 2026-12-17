@@ -27,6 +27,7 @@ final class LocalStore: ObservableObject {
     private var state = PersistedState()
     private var downloadTasks: [String: Task<Void, Never>] = [:]
     private var pendingSave: DispatchWorkItem?
+    private var startupImageProbeTask: Task<Void, Never>? = nil
     private static let persistQueue = DispatchQueue(label: "com.jmreader.persist", qos: .utility)
 
     init() {
@@ -83,9 +84,16 @@ final class LocalStore: ObservableObject {
         }
         self.syncPublished()
         Task {
-            await refreshCacheStats()
-            _ = await refreshDynamicDomainsIfNeeded(force: false)
+            let domainsTask = Task { await refreshDynamicDomainsIfNeeded(force: false) }
             await trimCacheIfNeeded()
+            _ = await domainsTask.value
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if startupImageProbeTask == nil,
+               await api.currentPreferredImageDomain() == nil {
+                startupImageProbeTask = Task { [api] in
+                    _ = await api.probeImageDomains()
+                }
+            }
         }
     }
 
@@ -536,7 +544,7 @@ final class LocalStore: ObservableObject {
 
                 if !pending.isEmpty && !Task.isCancelled {
                     var cursor = 0
-                    let maxConcurrent = 3
+                    let maxConcurrent = 4
                     await withTaskGroup(of: (Int, String?).self) { group in
                         let initial = min(maxConcurrent, pending.count)
                         for _ in 0..<initial {
@@ -770,12 +778,11 @@ final class LocalStore: ObservableObject {
     /// 按 cacheLimitMB 自动淘汰磁盘缓存：先淘汰页图（跳过正在阅读的章节），再淘汰封面
     func trimCacheIfNeeded(protectedPhotoId: String? = nil) async {
         let limitMB = state.settings.cacheLimitMB
-        guard limitMB > 0 else { return }
-        let limitBytes = Int64(limitMB) * 1024 * 1024
-        let targetBytes = Int64(Double(limitBytes) * 0.85)
+        let limitBytes: Int64 = limitMB > 0 ? Int64(limitMB) * 1024 * 1024 : Int64.max
+        let targetBytes: Int64 = limitMB > 0 ? Int64(Double(limitBytes) * 0.85) : Int64.max
         let root = cacheRoot
 
-        let didTrim = await Task.detached(priority: .utility) { () -> Bool in
+        let stats = await Task.detached(priority: .utility) { () -> (size: Int64, count: Int) in
             let fm = FileManager.default
             struct CachedEntry {
                 let url: URL
@@ -788,6 +795,7 @@ final class LocalStore: ObservableObject {
             let coversRoot = root.appendingPathComponent("covers", isDirectory: true)
             var entries: [CachedEntry] = []
             var totalBytes: Int64 = 0
+            var fileCount = 0
 
             func collect(from dir: URL, isCover: Bool) {
                 guard let enumerator = fm.enumerator(
@@ -799,6 +807,7 @@ final class LocalStore: ObservableObject {
                           vals.isRegularFile == true else { continue }
                     let size = Int64(vals.fileSize ?? 0)
                     totalBytes += size
+                    fileCount += 1
                     if !isCover, let protectedPhotoId, url.deletingLastPathComponent().lastPathComponent == protectedPhotoId {
                         continue
                     }
@@ -810,7 +819,9 @@ final class LocalStore: ObservableObject {
             collect(from: pagesRoot, isCover: false)
             collect(from: coversRoot, isCover: true)
 
-            guard totalBytes > limitBytes else { return false }
+            guard limitMB > 0, totalBytes > limitBytes else {
+                return (totalBytes, fileCount)
+            }
 
             let sorted = entries.sorted { a, b in
                 if a.isCover != b.isCover { return !a.isCover }
@@ -820,14 +831,14 @@ final class LocalStore: ObservableObject {
                 if totalBytes <= targetBytes { break }
                 if (try? fm.removeItem(at: item.url)) != nil {
                     totalBytes -= item.size
+                    fileCount -= 1
                 }
             }
-            return true
+            return (totalBytes, fileCount)
         }.value
 
-        if didTrim {
-            await refreshCacheStats()
-        }
+        self.cacheSizeBytes = max(0, stats.size)
+        self.cacheFileCount = max(0, stats.count)
     }
 
     // MARK: - Backup / Restore (兼容 Windows 桌面版 jmreader-backup-v1)

@@ -299,6 +299,7 @@ struct SettingsView: View {
                     Button("清空图片缓存", role: .destructive) {
                         Task {
                             CoverMemoryCache.shared.clear()
+                            PageMemoryCache.shared.clear()
                             await store.clearCache()
                             alertMessage = "图片缓存已清空（不影响离线下载的漫画）。"
                         }

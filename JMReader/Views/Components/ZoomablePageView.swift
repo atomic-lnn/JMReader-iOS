@@ -9,11 +9,16 @@ enum ImageSizingHelper {
         guard let source = CGImageSourceCreateWithData(data as CFData, opts as CFDictionary) else {
             return UIImage(data: data)
         }
-        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let w = props[kCGImagePropertyPixelWidth] as? CGFloat,
-           let h = props[kCGImagePropertyPixelHeight] as? CGFloat,
-           max(w, h) <= maxPixelDimension {
-            return UIImage(data: data)
+        if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? .infinity
+            let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? .infinity
+            if max(w, h) <= Double(maxPixelDimension) {
+                let imageOpts: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+                if let cg = CGImageSourceCreateImageAtIndex(source, 0, imageOpts as CFDictionary) {
+                    return UIImage(cgImage: cg)
+                }
+                return UIImage(data: data)
+            }
         }
         let thumbOpts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
