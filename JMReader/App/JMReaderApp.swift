@@ -176,18 +176,21 @@ struct MainTabView: View {
                     LibraryView(onTagSearch: jumpToSearch, hideDock: $hideLibraryDock)
                         .opacity(selectedTab == .library ? 1 : 0)
                         .allowsHitTesting(selectedTab == .library)
+                        .accessibilityHidden(selectedTab != .library)
                         .zIndex(selectedTab == .library ? 1 : 0)
                 }
                 if visitedTabs.contains(.home) {
                     HomeView(onTagSearch: jumpToSearch, hideDock: $hideHomeDock)
                         .opacity(selectedTab == .home ? 1 : 0)
                         .allowsHitTesting(selectedTab == .home)
+                        .accessibilityHidden(selectedTab != .home)
                         .zIndex(selectedTab == .home ? 1 : 0)
                 }
                 if visitedTabs.contains(.settings) {
                     SettingsView()
                         .opacity(selectedTab == .settings ? 1 : 0)
                         .allowsHitTesting(selectedTab == .settings)
+                        .accessibilityHidden(selectedTab != .settings)
                         .zIndex(selectedTab == .settings ? 1 : 0)
                 }
                 if visitedTabs.contains(.search) {
@@ -198,6 +201,7 @@ struct MainTabView: View {
                     )
                     .opacity(selectedTab == .search ? 1 : 0)
                     .allowsHitTesting(selectedTab == .search)
+                    .accessibilityHidden(selectedTab != .search)
                     .zIndex(selectedTab == .search ? 1 : 0)
                 }
             }
@@ -240,44 +244,45 @@ struct MainTabView: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
-
+        }
+        .overlay(alignment: .bottom) {
             if !hideFloatingDock {
-                // 底部滚动边缘模糊 + 栞间标志性「悬浮玻璃三键胶囊 + 独立搜索圆钮」
-                ZStack(alignment: .bottom) {
+                HStack(spacing: 12) {
+                    HStack(spacing: 2) {
+                        dockTabButton(tab: .library, title: "书架", icon: "book.closed", activeIcon: "book.fill")
+                        dockTabButton(tab: .home, title: "发现", icon: "safari", activeIcon: "safari.fill")
+                        dockTabButton(tab: .settings, title: "我的", icon: "person", activeIcon: "person.fill")
+                    }
+                    .padding(5)
+                    .liquidGlassPill(scheme)
+
+                    Button {
+                        visitedTabs.insert(.search)
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            selectedTab = .search
+                        }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundColor(
+                                selectedTab == .search
+                                    ? AppTheme.accentForeground(scheme)
+                                    : AppTheme.text(scheme)
+                            )
+                            .frame(width: 58, height: 58)
+                            .glassChoice(scheme, selected: selectedTab == .search)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(GlassPressStyle())
+                    .accessibilityLabel("搜索")
+                    .accessibilityIdentifier("dock.search")
+                    .accessibilityAddTraits(selectedTab == .search ? .isSelected : [])
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+                .background(alignment: .bottom) {
                     ScrollEdgeFade(edge: .bottom, height: 92)
                         .ignoresSafeArea(edges: .bottom)
-
-                    HStack(spacing: 12) {
-                        // 左侧主三键毛玻璃悬浮胶囊（书架 / 发现 / 我的）
-                        HStack(spacing: 2) {
-                            dockTabButton(tab: .library, title: "书架", icon: "book.closed", activeIcon: "book.fill")
-                            dockTabButton(tab: .home, title: "发现", icon: "safari", activeIcon: "safari.fill")
-                            dockTabButton(tab: .settings, title: "我的", icon: "person", activeIcon: "person.fill")
-                        }
-                        .padding(5)
-                        .liquidGlassPill(scheme)
-
-                        // 右侧独立圆形毛玻璃搜索按钮
-                        Button {
-                            visitedTabs.insert(.search)
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                selectedTab = .search
-                            }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundColor(
-                                    selectedTab == .search
-                                        ? AppTheme.accentForeground(scheme)
-                                        : AppTheme.text(scheme)
-                                )
-                                .frame(width: 58, height: 58)
-                                .glassChoice(scheme, selected: selectedTab == .search)
-                        }
-                        .buttonStyle(GlassPressStyle())
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -312,8 +317,11 @@ struct MainTabView: View {
                         .fill(scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.075))
                 }
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func jumpToSearch(_ req: SearchRequest) {

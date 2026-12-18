@@ -10,7 +10,26 @@ permissions:
   contents: write
 
 jobs:
+  dock-ui:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate simulator project
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+      - name: Test dock navigation on iPhone
+        run: |
+          xcodebuild test -project JMReader.xcodeproj -scheme JMReader \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -parallel-testing-enabled NO -only-testing:DockUITests \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_STYLE=Automatic
+
   build-ipa:
+    needs: dock-ui
     runs-on: macos-15-intel
 
     steps:
@@ -28,7 +47,7 @@ jobs:
           "$RUNNER_TEMP/reader-checks"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
