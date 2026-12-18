@@ -23,16 +23,14 @@ jobs:
           xcodegen generate
       - name: Test dock and reader controls on iPhone
         run: |
-          for attempt in {1..6}; do
-            destinations=$(xcodebuild -project JMReader.xcodeproj -scheme JMReader -showdestinations)
-            simulator=$(echo "$destinations" | sed -nE '/platform:iOS Simulator,.*name:iPhone /s/.*id: *([A-Fa-f0-9-]{36}).*/\1/p' | sed -n '1p')
-            if [ -n "$simulator" ]; then break; fi
-            sleep 10
-          done
-          if [ -z "$simulator" ]; then
-            echo "$destinations"
-            exit 1
+          xcrun simctl list runtimes
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${sdk//./-}"
+          if ! xcrun simctl list runtimes available | grep -Fq "$runtime"; then
+            xcodebuild -downloadPlatform iOS
           fi
+          simulator=$(xcrun simctl create "JMReader Test" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")
+          xcrun simctl boot "$simulator"
           xcodebuild test -project JMReader.xcodeproj -scheme JMReader \
             -destination "platform=iOS Simulator,id=$simulator" \
             -parallel-testing-enabled NO -only-testing:DockUITests \
