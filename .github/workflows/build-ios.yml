@@ -19,6 +19,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check offline, reading and image policies
+        run: |
+          MACOSX_DEPLOYMENT_TARGET=13.0 xcrun swiftc -parse-as-library -swift-version 5 \
+            JMReader/Core/Models.swift JMReader/Core/ReadingPolicy.swift \
+            JMReader/Core/ImageTransferPool.swift Tests/ReaderChecks.swift \
+            -o "$RUNNER_TEMP/reader-checks"
+          "$RUNNER_TEMP/reader-checks"
+
       - name: Install XcodeGen
         run: brew install xcodegen
 

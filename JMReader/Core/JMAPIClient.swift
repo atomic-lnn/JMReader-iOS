@@ -28,6 +28,9 @@ enum JMAPIError: LocalizedError {
 }
 
 actor JMAPIClient {
+    private let transfers = ImageTransferPool()
+
+    func lowDataConnection() async -> Bool { await transfers.prefersLowData() }
     static let defaultAPIDomains = [
         "www.cdnutc.club",
         "www.cdnutc.cc",
@@ -1943,6 +1946,7 @@ actor JMAPIClient {
         let scrambleTask = Task { await fetchScrambleId(photoId: pid) }
         let data = try await chapterTask.value
         let images = Self.asStringArray(data["images"])
+        guard !images.isEmpty else { throw JMAPIError.missingData("未获取到章节图片，请重试") }
         let title = Self.asString(data["name"])
         let scrambleId = await scrambleTask.value
         let domain = imageDomains().first ?? Self.defaultImageDomains[0]
@@ -2028,6 +2032,23 @@ actor JMAPIClient {
             throw JMAPIError.missingData("图片加载失败")
         }
 
+        // 仅让两条线路同时竞争。流量受限时只串行回退。
+        let width = await transfers.prefersLowData() ? 1 : 2
+        var failure: Error = JMAPIError.missingData("没有可用的图片线路")
+        for start in stride(from: 0, to: candidates.count, by: width) {
+            try Task.checkCancellation()
+            do {
+                return try await raceImages(Array(candidates[start..<min(start + width, candidates.count)]), minBytes: minBytes)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failure = error
+            }
+        }
+        throw failure
+    }
+
+    private func raceImages(_ candidates: [(domain: String, urls: [URL])], minBytes: Int) async throws -> (data: Data, domain: String) {
         let staggerNs: UInt64 = 750_000_000
         let attemptTimeout: TimeInterval = 6.0
         let urlSession = session
@@ -2070,7 +2091,11 @@ actor JMAPIClient {
                                 lastError = JMAPIError.badHTTPStatus(0)
                                 break
                             }
-                            if (200...299).contains(http.statusCode), data.count > minBytes {
+                            if (200...299).contains(http.statusCode) {
+                                guard data.count > minBytes, ImageValidation.isImage(data) else {
+                                    lastError = JMAPIError.missingData("线路返回了无效图片")
+                                    continue
+                                }
                                 return ImageFetchOutcome(
                                     data: data,
                                     domain: candidate.domain,
@@ -2143,6 +2168,12 @@ actor JMAPIClient {
         throw error
     }
 
+    func prioritizePage(photoId: String, imageName: String) async {
+        let file = pageCacheDir.appendingPathComponent(photoId, isDirectory: true)
+            .appendingPathComponent("\(imageName).raw")
+        await transfers.prioritize(file)
+    }
+
     func clearCachedPage(photoId: String, imageName: String) {
         let chapterDir = pageCacheDir.appendingPathComponent(photoId, isDirectory: true)
         try? FileManager.default.removeItem(at: chapterDir.appendingPathComponent("\(imageName).raw"))
@@ -2150,14 +2181,23 @@ actor JMAPIClient {
         PageMemoryCache.shared.remove(for: "\(photoId)/\(imageName)")
     }
 
-    func fetchCoverData(albumId: String) async throws -> Data {
+    func fetchCoverData(albumId: String, forceRefresh: Bool = false) async throws -> Data {
         let cachedURL = coverCacheDir.appendingPathComponent("\(albumId).jpg")
-        let diskData = await Task.detached(priority: .utility) { () -> Data? in
-            guard let existing = try? Data(contentsOf: cachedURL), existing.count > 1024 else { return nil }
-            return existing
+        if !forceRefresh, let data = await Self.cachedImage(at: cachedURL) { return data }
+        return try await transfers.data(for: cachedURL, priority: .cover) { [self] in
+            try await performFetchCover(albumId: albumId, cachedURL: cachedURL)
+        }
+    }
+
+    private static func cachedImage(at url: URL) async -> Data? {
+        await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            guard ImageValidation.isImage(data) else {
+                try? FileManager.default.removeItem(at: url)
+                return nil
+            }
+            return data
         }.value
-        if let diskData { return diskData }
-        return try await performFetchCover(albumId: albumId, cachedURL: cachedURL)
     }
 
     private func performFetchCover(albumId: String, cachedURL: URL) async throws -> Data {
@@ -2173,7 +2213,8 @@ actor JMAPIClient {
                 candidates.append((domain: domain, urls: urls))
             }
         }
-        let result = try await fetchImageWithFailover(candidates: candidates, minBytes: 2048)
+        let result = try await fetchImageWithFailover(candidates: candidates, minBytes: 32)
+        try Task.checkCancellation()
         let urlToWrite = cachedURL
         let data = result.data
         await Task.detached(priority: .utility) {
@@ -2207,13 +2248,18 @@ actor JMAPIClient {
             }
             return decoded.jpegData(compressionQuality: 0.92)
         }.value
-        return encoded ?? rawData
+        guard let encoded else {
+            clearCachedPage(photoId: photoId, imageName: imageName)
+            throw JMAPIError.missingData("页图还原失败")
+        }
+        return encoded
     }
 
     func fetchPageImage(
         photoId: String,
         imageName: String,
         scrambleId: Int,
+        visible: Bool = true,
         forceRefresh: Bool = false
     ) async throws -> UIImage {
         let memoryKey = "\(photoId)/\(imageName)"
@@ -2227,7 +2273,7 @@ actor JMAPIClient {
         let rawData = try await fetchRawPageData(
             photoId: photoId,
             imageName: imageName,
-            forceRefresh: forceRefresh
+            forceRefresh: forceRefresh, priority: visible ? .visible : .prefetch
         )
         try Task.checkCancellation()
         let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
@@ -2240,6 +2286,13 @@ actor JMAPIClient {
             )
         }.value
         guard let decoded else {
+            try Task.checkCancellation()
+            clearCachedPage(photoId: photoId, imageName: imageName)
+            if !forceRefresh {
+                if let domain = preferredImageDomain { markImageDomainFailure(domain) }
+                return try await fetchPageImage(photoId: photoId, imageName: imageName, scrambleId: scrambleId,
+                                                visible: visible, forceRefresh: true)
+            }
             throw JMAPIError.missingData("页图解码失败")
         }
         PageMemoryCache.shared.insert(decoded, for: memoryKey)
@@ -2248,26 +2301,20 @@ actor JMAPIClient {
     }
 
     private func fetchRawPageData(
-        photoId: String,
-        imageName: String,
-        forceRefresh: Bool = false
+        photoId: String, imageName: String, forceRefresh: Bool,
+        priority: ImageTransferPool.Priority = .offline
     ) async throws -> Data {
+        try Task.checkCancellation()
         let chapterDir = pageCacheDir.appendingPathComponent(photoId, isDirectory: true)
         let cachedFile = chapterDir.appendingPathComponent("\(imageName).raw")
-        let key = "\(photoId)/\(imageName)"
-
         if forceRefresh {
-            try? FileManager.default.removeItem(at: cachedFile)
-            PageMemoryCache.shared.remove(for: key)
-        } else {
-            let diskData = await Task.detached(priority: .userInitiated) { () -> Data? in
-                guard let existing = try? Data(contentsOf: cachedFile), existing.count > 512 else { return nil }
-                return existing
-            }.value
-            if let diskData { return diskData }
+            clearCachedPage(photoId: photoId, imageName: imageName)
+        } else if let data = await Self.cachedImage(at: cachedFile) {
+            return data
         }
-
-        return try await performFetchRawPage(photoId: photoId, imageName: imageName, cachedFile: cachedFile)
+        return try await transfers.data(for: cachedFile, priority: priority) { [self] in
+            try await performFetchRawPage(photoId: photoId, imageName: imageName, cachedFile: cachedFile)
+        }
     }
 
     private func performFetchRawPage(
@@ -2282,7 +2329,8 @@ actor JMAPIClient {
                 candidates.append((domain: domain, urls: [url]))
             }
         }
-        let result = try await fetchImageWithFailover(candidates: candidates, minBytes: 512)
+        let result = try await fetchImageWithFailover(candidates: candidates, minBytes: 32)
+        try Task.checkCancellation()
         let urlToWrite = cachedFile
         let rawData = result.data
         await Task.detached(priority: .utility) {

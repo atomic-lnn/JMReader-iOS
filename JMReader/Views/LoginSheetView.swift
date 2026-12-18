@@ -37,7 +37,7 @@ struct LoginSheetView: View {
                                 .font(.system(size: 44))
                                 .foregroundColor(AppTheme.text(scheme))
                             Text("登录禁漫官方账号")
-                                .font(.title3.weight(.bold))
+                                .font(.title3.weight(.medium))
                                 .foregroundColor(AppTheme.text(scheme))
                             Text("直连禁漫官方接口，无需任何中转服务器；会话凭证仅加密存放在本机 iOS 钥匙串。")
                                 .font(.caption)
@@ -62,10 +62,7 @@ struct LoginSheetView: View {
                                     .autocorrectionDisabled()
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                    )
+                                    .glassCard(scheme, cornerRadius: 16)
 
                                 HStack(spacing: 8) {
                                     Group {
@@ -86,14 +83,11 @@ struct LoginSheetView: View {
                                             .font(.subheadline)
                                             .foregroundColor(AppTheme.textDim(scheme))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(GlassPressStyle())
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 12)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                )
+                                .glassCard(scheme, cornerRadius: 16)
                             }
                         } else {
                             VStack(alignment: .leading, spacing: 8) {
@@ -106,17 +100,14 @@ struct LoginSheetView: View {
                                     .autocorrectionDisabled()
                                     .font(.caption.monospaced())
                                     .padding(12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                    )
+                                    .glassCard(scheme, cornerRadius: 16)
                             }
                         }
 
                         if let errorMessage {
                             HStack(spacing: 8) {
                                 Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundColor(.orange)
+                                    .foregroundColor(.primary)
                                 Text(errorMessage)
                                     .font(.caption)
                                     .foregroundColor(AppTheme.text(scheme))
@@ -126,7 +117,7 @@ struct LoginSheetView: View {
                             .padding(12)
                             .background(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.orange.opacity(0.12))
+                                    .fill(Color.primary.opacity(0.075))
                             )
                         }
 
@@ -140,14 +131,14 @@ struct LoginSheetView: View {
                                         .scaleEffect(0.85)
                                 }
                                 Text(isSubmitting ? "正在登录…" : "登录")
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.subheadline.weight(.medium))
                             }
                             .foregroundColor(AppTheme.accentForeground(scheme))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 13)
-                            .background(Capsule().fill(AppTheme.accent(scheme)))
+                            .glassChoice(scheme, selected: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                         .disabled(isSubmitting || !canSubmit)
                         .opacity(canSubmit ? 1.0 : 0.45)
 
@@ -162,7 +153,7 @@ struct LoginSheetView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
-                        .paperCard(scheme, cornerRadius: 14)
+                        .glassCard(scheme, cornerRadius: 14)
                     }
                     .padding(20)
                 }

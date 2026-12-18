@@ -26,15 +26,6 @@ struct SettingsView: View {
         ZStack {
             AppTheme.ambientBackground(scheme)
 
-            // 无彩色环境光晕：让玻璃面板透出背景层次，不增加任何色彩。
-            GeometryReader { proxy in
-                GlassAmbientOrb(scheme: scheme, size: 230)
-                    .offset(x: proxy.size.width - 150, y: 92)
-                GlassAmbientOrb(scheme: scheme, size: 260)
-                    .offset(x: -140, y: 300)
-            }
-            .allowsHitTesting(false)
-
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
@@ -101,7 +92,7 @@ struct SettingsView: View {
                         separator
                         stepperRow(
                             title: "预取页数",
-                            hint: "数值越大翻页越顺滑，也会占用更多内存",
+                            hint: "蜂窝或低数据模式最多预取两页，双页模式会补齐画面",
                             value: store.settings.preloadPages,
                             range: 1...8,
                             step: 1,
@@ -245,7 +236,7 @@ struct SettingsView: View {
                         buttonRow(
                             title: "清空图片缓存",
                             hint: "不影响离线下载的漫画",
-                            tint: .red,
+                            tint: .primary,
                             action: {
                                 Task {
                                     CoverMemoryCache.shared.clear()
@@ -259,7 +250,7 @@ struct SettingsView: View {
                         buttonRow(
                             title: "清空阅读历史",
                             hint: "仅移除本地阅读记录",
-                            tint: .red,
+                            tint: .primary,
                             action: {
                                 store.clearHistory()
                                 alertMessage = "阅读历史已清空。"
@@ -383,7 +374,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(Date.now, format: .dateTime.month().day().weekday())
                 .font(.system(size: 11))
-                .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                .foregroundColor(AppTheme.text(scheme).opacity(0.68))
             Text("我的")
                 .font(.system(size: 36, weight: .medium))
                 .foregroundColor(AppTheme.text(scheme))
@@ -414,7 +405,7 @@ struct SettingsView: View {
                                 }
                             }
                             Text(accountSubtitle(user))
-                                .font(.system(size: 11.5))
+                                .font(.caption)
                                 .foregroundColor(AppTheme.text(scheme).opacity(0.46))
                                 .lineLimit(1)
                         }
@@ -456,14 +447,7 @@ struct SettingsView: View {
                             .foregroundColor(AppTheme.text(scheme))
                             .padding(.horizontal, 14)
                             .padding(.vertical, 11)
-                            .background(
-                                AppTheme.text(scheme).opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: 17, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 17, style: .continuous)
-                                    .strokeBorder(AppTheme.text(scheme).opacity(0.05), lineWidth: 1)
-                            )
+                            .glassCard(scheme, cornerRadius: 17)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(GlassRowPressStyle())
@@ -502,8 +486,8 @@ struct SettingsView: View {
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundColor(AppTheme.text(scheme))
                             Text("解锁仅登录可见本子、云端收藏夹、点赞与每日签到")
-                                .font(.system(size: 11.5))
-                                .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                                .font(.caption)
+                                .foregroundColor(AppTheme.text(scheme).opacity(0.68))
                                 .lineLimit(2)
                         }
                         Spacer()
@@ -563,7 +547,7 @@ struct SettingsView: View {
 
     private func sectionLabel(_ title: String, top: CGFloat) -> some View {
         Text(title)
-            .font(.system(size: 11.5))
+            .font(.caption)
             .foregroundColor(AppTheme.text(scheme).opacity(0.38))
             .padding(.leading, 8)
             .padding(.top, top)
@@ -594,13 +578,13 @@ struct SettingsView: View {
                     .font(.system(size: 15))
                     .foregroundColor(AppTheme.text(scheme))
                 Text(hint)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                    .font(.caption)
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.68))
             }
             Spacer()
             Text(value)
                 .font(.system(size: 12.5))
-                .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                .foregroundColor(AppTheme.text(scheme).opacity(0.68))
                 .multilineTextAlignment(.trailing)
         }
         .padding(.horizontal, 15)
@@ -622,8 +606,8 @@ struct SettingsView: View {
                         .font(.system(size: 15))
                         .foregroundColor(tint ?? AppTheme.text(scheme))
                     Text(hint)
-                        .font(.system(size: 11.5))
-                        .foregroundColor((tint ?? AppTheme.text(scheme)).opacity(0.42))
+                        .font(.caption)
+                        .foregroundColor((tint ?? AppTheme.text(scheme)).opacity(0.68))
                 }
                 Spacer()
                 if showsProgress {
@@ -649,8 +633,8 @@ struct SettingsView: View {
                     .font(.system(size: 15))
                     .foregroundColor(AppTheme.text(scheme))
                 Text(hint)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                    .font(.caption)
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.68))
             }
         }
         .toggleStyle(SwitchToggleStyle(tint: AppTheme.text(scheme)))
@@ -684,13 +668,13 @@ struct SettingsView: View {
                         .font(.system(size: 15))
                         .foregroundColor(AppTheme.text(scheme))
                     Text(hint)
-                        .font(.system(size: 11.5))
-                        .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                        .font(.caption)
+                        .foregroundColor(AppTheme.text(scheme).opacity(0.68))
                 }
                 Spacer()
                 Text(optionTitle(selection.wrappedValue))
                     .font(.system(size: 12.5))
-                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.68))
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 9, weight: .medium))
                     .foregroundColor(AppTheme.text(scheme).opacity(0.3))
@@ -716,8 +700,8 @@ struct SettingsView: View {
                     .font(.system(size: 15))
                     .foregroundColor(AppTheme.text(scheme))
                 Text(hint)
-                    .font(.system(size: 11.5))
-                    .foregroundColor(AppTheme.text(scheme).opacity(0.42))
+                    .font(.caption)
+                    .foregroundColor(AppTheme.text(scheme).opacity(0.68))
             }
             Spacer()
             Text(display)
@@ -832,6 +816,7 @@ private struct GlassRowPressStyle: ButtonStyle {
 }
 
 private struct DomainProbeSheet: View {
+    @Environment(\.colorScheme) private var scheme
     @EnvironmentObject private var store: LocalStore
     @Environment(\.dismiss) private var dismiss
 
@@ -872,6 +857,8 @@ private struct DomainProbeSheet: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(AppTheme.ambientBackground(scheme))
             .navigationTitle("节点测速与优选")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -901,20 +888,22 @@ private struct DomainProbeSheet: View {
                     if item.reachable, let ms = item.latencyMs {
                         Text("\(ms) ms")
                             .font(.caption.monospacedDigit())
-                            .foregroundColor(ms < 800 ? .green : .orange)
+                            .foregroundColor(.secondary)
                     } else {
                         Text("超时或不可用")
                             .font(.caption)
-                            .foregroundColor(.red)
+                            .foregroundColor(.primary)
                     }
                 }
                 Spacer()
                 if selected {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(AppTheme.accent(scheme))
                 }
             }
         }
+        .listRowBackground(Color.clear.glassCard(scheme, cornerRadius: 15).padding(.vertical, 2))
+        .listRowSeparator(.hidden)
     }
 
     private func runProbe() async {

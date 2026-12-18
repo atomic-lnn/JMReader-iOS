@@ -37,6 +37,7 @@ struct SwipeBackGesture: ViewModifier {
                                 onBack()
                             }
                     )
+                    .allowsHitTesting(enabled)
             }
             .overlay(alignment: .leading) {
                 if enabled, isActive, dragOffset > 4 {
@@ -54,9 +55,7 @@ struct SwipeBackGesture: ViewModifier {
     }
 }
 
-/// 栞间 (KanJian) × iOS 26 Liquid Glass 极简墨白毛玻璃主题：
-/// - 浅色：纸白画布 (#F7F7F9) + 纯白卡片 + 极简墨黑 (#17181C) + 悬浮毛玻璃胶囊与滚动边缘模糊
-/// - 深色：墨黑画布 (#0E0F12) + 炭灰卡片 + 柔白文字 (#F5F5F7) + 烟熏毛玻璃胶囊
+/// 统一的黑白灰玻璃主题。
 enum AppTheme {
     static func background(_ scheme: ColorScheme) -> Color {
         scheme == .dark
@@ -89,9 +88,7 @@ enum AppTheme {
     }
 
     static func starAccent(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 1.0, green: 0.624, blue: 0.039)
-            : Color(red: 0.95, green: 0.56, blue: 0.04)
+        accent(scheme)
     }
 
     static func text(_ scheme: ColorScheme) -> Color {
@@ -102,8 +99,8 @@ enum AppTheme {
 
     static func textDim(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.549, green: 0.561, blue: 0.596)   // #8C8F98
-            : Color(red: 0.490, green: 0.498, blue: 0.522)   // #7D7F85
+            ? Color(white: 0.75)
+            : Color(white: 0.34)
     }
 
     static func stroke(_ scheme: ColorScheme) -> Color {
@@ -128,51 +125,16 @@ enum AppTheme {
         }
     }
 
-    /// 极轻柔的纸感底色（保持墨白干净，同时在玻璃后形成细腻层次）
-    @ViewBuilder
     static func ambientBackground(_ scheme: ColorScheme) -> some View {
         ZStack {
             background(scheme)
-            if scheme == .dark {
-                RadialGradient(
-                    colors: [Color.white.opacity(0.045), .clear],
-                    center: .top,
-                    startRadius: 10,
-                    endRadius: 340
-                )
-            } else {
-                LinearGradient(
-                    colors: [Color.white, background(scheme)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
+            RadialGradient(colors: [Color.primary.opacity(scheme == .dark ? 0.12 : 0.085), .clear],
+                           center: UnitPoint(x: 0.95, y: 0.16), startRadius: 0, endRadius: 300)
+            RadialGradient(colors: [Color.primary.opacity(0.07), .clear],
+                           center: UnitPoint(x: 0.03, y: 0.72), startRadius: 0, endRadius: 260)
         }
         .ignoresSafeArea()
-    }
-}
-
-/// 纸感实心卡片（iOS 原生列表质感）：接近不透明的表面 + 极细阴影，圆角 14。
-/// 玻璃感只保留给浮层（Dock、搜索条、按钮、底部继续阅读条），内容卡片不透底。
-struct PaperCardModifier: ViewModifier {
-    let scheme: ColorScheme
-    let cornerRadius: CGFloat
-
-    private var surface: Color {
-        scheme == .dark
-            ? Color(red: 0.11, green: 0.11, blue: 0.122)   // #1C1C1F
-            : Color.white.opacity(0.94)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .background(surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05),
-                radius: 4,
-                x: 0,
-                y: 2
-            )
+        .allowsHitTesting(false)
     }
 }
 
@@ -196,179 +158,91 @@ struct ScrollEdgeFade: View {
     }
 }
 
-/// iOS 16 兼容的清透液态玻璃：低不透明度填充 + 高光描边 + 内高光 + 背景折射。
-struct LiquidGlassPanel: ViewModifier {
+/// 把材质和阴影放在内容后面，文字、图片和点击区域不参与模糊。
+private struct GlassSurface: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let scheme: ColorScheme
-    let cornerRadius: CGFloat
-
-    private var fillColor: Color {
-        scheme == .dark
-            ? Color.white.opacity(0.07)
-            : Color.white.opacity(0.34)
-    }
-
-    private var strokeColor: Color {
-        scheme == .dark
-            ? Color.white.opacity(0.16)
-            : Color.white.opacity(0.62)
-    }
-
-    private var topHighlight: Color {
-        scheme == .dark
-            ? Color.white.opacity(0.14)
-            : Color.white.opacity(0.85)
-    }
-
-    private var bottomHighlight: Color {
-        scheme == .dark
-            ? Color.white.opacity(0.04)
-            : Color.white.opacity(0.18)
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .background(fillColor, in: shape)
-            .overlay(
-                shape
-                    .strokeBorder(strokeColor, lineWidth: 1)
-            )
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(LinearGradient(
-                        colors: [topHighlight, .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ))
-                    .frame(height: 1)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(LinearGradient(
-                        colors: [.clear, bottomHighlight],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ))
-                    .frame(height: 1)
-                    .frame(maxWidth: .infinity)
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
-            }
-            .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.28 : 0.06),
-                radius: 18,
-                x: 0,
-                y: 10
-            )
-            .background(.ultraThinMaterial, in: shape)
-    }
+    let radius: CGFloat
+    let selected: Bool
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+    }
+
+    var body: some View {
+        Group {
+            if reduceTransparency {
+                shape.fill(selected ? AppTheme.accent(scheme) : AppTheme.surface(scheme))
+            } else if selected {
+                shape.fill(AppTheme.accent(scheme).opacity(0.91))
+                    .background(.ultraThinMaterial, in: shape)
+            } else {
+                material
+            }
+        }
+        .overlay {
+            shape.strokeBorder(AppTheme.glassBorder(scheme), lineWidth: 0.9)
+        }
+        .shadow(color: .black.opacity(scheme == .dark ? 0.18 : 0.055),
+                radius: radius >= 20 && radius < 100 ? 10 : 4, y: 2)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var material: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: shape)
+        } else {
+            legacyMaterial
+        }
+        #else
+        legacyMaterial
+        #endif
+    }
+
+    private var legacyMaterial: some View {
+        shape.fill(.ultraThinMaterial)
+            .overlay {
+                shape.fill(LinearGradient(
+                    colors: [Color.white.opacity(scheme == .dark ? 0.11 : 0.34),
+                             Color.white.opacity(scheme == .dark ? 0.025 : 0.09),
+                             Color.white.opacity(scheme == .dark ? 0.06 : 0.20)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
     }
 }
 
-/// 无彩色背景光晕，用于让玻璃材质能透出背景层次。
-struct GlassAmbientOrb: View {
-    let scheme: ColorScheme
-    let size: CGFloat
+struct GlassPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        Circle()
-            .fill(
-                RadialGradient(
-                    colors: [
-                        scheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.78),
-                        .clear,
-                    ],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: size * 0.5
-                )
-            )
-            .frame(width: size, height: size)
-            .blur(radius: 36)
-            .allowsHitTesting(false)
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.83),
+                       value: configuration.isPressed)
     }
 }
 
 extension View {
     func liquidGlassPanel(_ scheme: ColorScheme, cornerRadius: CGFloat) -> some View {
-        modifier(LiquidGlassPanel(scheme: scheme, cornerRadius: cornerRadius))
-    }
-
-    func paperCard(_ scheme: ColorScheme, cornerRadius: CGFloat = 14) -> some View {
-        modifier(PaperCardModifier(scheme: scheme, cornerRadius: cornerRadius))
+        background(GlassSurface(scheme: scheme, radius: cornerRadius, selected: false))
     }
 
     func swipeBack(enabled: Bool = true, onBack: @escaping () -> Void) -> some View {
         modifier(SwipeBackGesture(enabled: enabled, onBack: onBack))
     }
 
-    /// 悬浮液态玻璃胶囊（用于底栏、顶部按钮、搜索条等）
-    func liquidGlassPill(_ scheme: ColorScheme) -> some View {
-        self
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.6)
-            )
-            .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.07),
-                radius: 8,
-                x: 0,
-                y: 3
-            )
+    func glassChoice(_ scheme: ColorScheme, selected: Bool) -> some View {
+        background(GlassSurface(scheme: scheme, radius: 999, selected: selected))
     }
 
-    /// 悬浮液态玻璃圆形按钮（用于返回、更多、独立搜索圆钮）
-    func liquidGlassCircle(_ scheme: ColorScheme) -> some View {
-        self
-            .background(.ultraThinMaterial, in: Circle())
-            .overlay(
-                Circle()
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.6)
-            )
-            .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.07),
-                radius: 8,
-                x: 0,
-                y: 3
-            )
-    }
+    func liquidGlassPill(_ scheme: ColorScheme) -> some View { glassChoice(scheme, selected: false) }
+    func liquidGlassCircle(_ scheme: ColorScheme) -> some View { liquidGlassPill(scheme) }
+    func glassPill(_ scheme: ColorScheme) -> some View { liquidGlassPill(scheme) }
 
-    /// 玻璃圆角卡片（用于列表容器、详情底栏、历史/下载卡片）
-    func glassCard(_ scheme: ColorScheme, cornerRadius: CGFloat = 16) -> some View {
-        self
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.5)
-            )
-            .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05),
-                radius: 8,
-                x: 0,
-                y: 3
-            )
-    }
-
-    /// 轻量毛玻璃胶囊（用于标签与次级操作）
-    func glassPill(_ scheme: ColorScheme) -> some View {
-        self
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(AppTheme.glassBorder(scheme), lineWidth: 0.5)
-            )
-            .shadow(
-                color: Color.black.opacity(scheme == .dark ? 0.30 : 0.07),
-                radius: 8,
-                x: 0,
-                y: 3
-            )
+    func glassCard(_ scheme: ColorScheme, cornerRadius: CGFloat = 20) -> some View {
+        liquidGlassPanel(scheme, cornerRadius: cornerRadius)
     }
 }
 

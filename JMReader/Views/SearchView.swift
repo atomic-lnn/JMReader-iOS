@@ -40,6 +40,7 @@ struct SearchView: View {
 
     // 关键词 / 分类搜索状态
     @State private var query = ""
+    @State private var categoriesExpanded = false
     @State private var activeKeyword = ""
     @State private var selectedCategory: JMComicCategory = .all
     @State private var scope: SearchScope = .all
@@ -103,7 +104,7 @@ struct SearchView: View {
                     // 顶部大标题 + 返回/多标签模式切换
                     HStack(spacing: 8) {
                         Text(isMultiTagMode ? "多标签筛选" : "搜索")
-                            .font(.system(size: 30, weight: .bold))
+                            .font(.system(size: 30, weight: .medium))
                             .foregroundColor(AppTheme.text(scheme))
                             .lineLimit(1)
                         Spacer()
@@ -114,16 +115,16 @@ struct SearchView: View {
                             } label: {
                                 HStack(spacing: 3) {
                                     Image(systemName: "chevron.left")
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .font(.system(size: 11.5, weight: .medium))
                                     Text("返回")
-                                        .font(.caption.weight(.semibold))
+                                        .font(.caption.weight(.medium))
                                 }
                                 .foregroundColor(AppTheme.text(scheme))
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
                                 .glassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
 
                         Button {
@@ -133,21 +134,16 @@ struct SearchView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: isMultiTagMode ? "magnifyingglass" : "tag")
-                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .font(.system(size: 11.5, weight: .medium))
                                 Text(multiTagToggleTitle)
-                                    .font(.caption.weight(.semibold))
+                                    .font(.caption.weight(.medium))
                             }
                             .foregroundColor(isMultiTagMode ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background {
-                                if isMultiTagMode {
-                                    Capsule().fill(AppTheme.accent(scheme))
-                                }
-                            }
-                            .modifier(ConditionalGlassPill(enabled: !isMultiTagMode, scheme: scheme))
+                            .glassChoice(scheme, selected: isMultiTagMode)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -209,6 +205,72 @@ struct SearchView: View {
         return selectedTags.isEmpty ? "多标签" : "多标签(\(selectedTags.count))"
     }
 
+    private var categoryPicker: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                if categoriesExpanded || isBrowsingCategory {
+                    Text(isBrowsingCategory ? "分类 · \(selectedCategory.title)" : "全部分类")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 7) {
+                            ForEach(JMComicCategory.allCases) { category in
+                                categoryButton(category)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { categoriesExpanded.toggle() }
+                } label: {
+                    Label(categoriesExpanded ? "收起" : "全部分类", systemImage: categoriesExpanded ? "chevron.up" : "square.grid.2x2")
+                        .font(.caption.weight(.medium))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 34)
+                        .glassPill(scheme)
+                }
+                .buttonStyle(GlassPressStyle())
+            }
+            if categoriesExpanded {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) {
+                    ForEach(JMComicCategory.allCases) { category in
+                        categoryButton(category)
+                    }
+                }
+                .padding(10)
+                .glassCard(scheme)
+                .transition(.opacity)
+            } else if isBrowsingCategory {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(JMComicCategory.allCases) { category in categoryButton(category) }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
+    }
+
+    private func categoryButton(_ category: JMComicCategory) -> some View {
+        let selected = selectedCategory == category && activeKeyword.isEmpty
+        return Button {
+            categoriesExpanded = false
+            selectCategory(category)
+        } label: {
+            Text(category.title)
+                .font(.subheadline)
+                .foregroundColor(selected ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
+                .padding(.horizontal, 12)
+                .frame(maxWidth: categoriesExpanded ? .infinity : nil, minHeight: 34)
+                .glassChoice(scheme, selected: selected)
+        }
+        .buttonStyle(GlassPressStyle())
+    }
+
     // MARK: - 关键词 & 分类搜索视图
 
     @ViewBuilder
@@ -237,103 +299,74 @@ struct SearchView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-        )
+        .glassCard(scheme, cornerRadius: 16)
         .padding(.horizontal, 18)
 
-        // 搜索维度（综合 / 作者 / 标签 / 作品 / 人物）+ 时间范围
-        HStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(SearchScope.allCases) { s in
-                        let active = (scope == s)
+        if !isBrowsingCategory {
+            // 搜索维度（综合 / 作者 / 标签 / 作品 / 人物）+ 时间范围
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(SearchScope.allCases) { s in
+                            let active = (scope == s)
+                            Button {
+                                if scope != s {
+                                    scope = s
+                                    if !activeKeyword.isEmpty {
+                                        startSearch(activeKeyword, reset: true, scopeOverride: s)
+                                    }
+                                }
+                            } label: {
+                                Text(s.title)
+                                    .font(.system(size: 12, weight: active ? .medium : .regular))
+                                    .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 5.5)
+                                    .glassChoice(scheme, selected: active)
+                            }
+                            .buttonStyle(GlassPressStyle())
+                        }
+                    }
+                    .padding(.leading, 18)
+                    .padding(.trailing, 4)
+                }
+
+                Menu {
+                    ForEach(SearchTimeRange.allCases) { range in
                         Button {
-                            if scope != s {
-                                scope = s
+                            if timeRange != range {
+                                timeRange = range
                                 if !activeKeyword.isEmpty {
-                                    startSearch(activeKeyword, reset: true, scopeOverride: s)
+                                    startSearch(activeKeyword, reset: true, timeRangeOverride: range)
                                 }
                             }
                         } label: {
-                            Text(s.title)
-                                .font(.system(size: 12, weight: active ? .semibold : .medium))
-                                .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 5.5)
-                                .background(
-                                    Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.leading, 18)
-                .padding(.trailing, 4)
-            }
-
-            Menu {
-                ForEach(SearchTimeRange.allCases) { range in
-                    Button {
-                        if timeRange != range {
-                            timeRange = range
-                            if !activeKeyword.isEmpty {
-                                startSearch(activeKeyword, reset: true, timeRangeOverride: range)
+                            if timeRange == range {
+                                Label(range.title, systemImage: "checkmark")
+                            } else {
+                                Text(range.title)
                             }
                         }
-                    } label: {
-                        if timeRange == range {
-                            Label(range.title, systemImage: "checkmark")
-                        } else {
-                            Text(range.title)
-                        }
                     }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(timeRange.title)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(timeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .glassPill(scheme)
                 }
-            } label: {
-                HStack(spacing: 3) {
-                    Text(timeRange.title)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(timeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
+                .padding(.trailing, 18)
             }
-            .padding(.trailing, 18)
-        }
-        .padding(.top, 8)
+            .padding(.top, 8)
 
-        // 分类筛选栏
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(JMComicCategory.allCases) { cat in
-                    let active = (selectedCategory == cat && activeKeyword.isEmpty)
-                    Button {
-                        selectCategory(cat)
-                    } label: {
-                        Text(cat.title)
-                            .font(.system(size: 13.5, weight: active ? .semibold : .regular))
-                            .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
-                            .background {
-                                if active {
-                                    Capsule()
-                                        .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
-                                        .overlay(Capsule().stroke(AppTheme.stroke(scheme), lineWidth: 0.6))
-                                        .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
         }
+
+        categoryPicker
 
         if !activeKeyword.isEmpty || selectedCategory != .all {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -351,19 +384,13 @@ struct SearchView: View {
                             }
                         } label: {
                             Text(item.title)
-                                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                                .font(.system(size: 12.5, weight: active ? .medium : .regular))
                                 .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6.5)
-                                .background {
-                                    if active {
-                                        Capsule().fill(AppTheme.accent(scheme))
-                                    } else {
-                                        Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                    }
-                                }
+                                .glassChoice(scheme, selected: active)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
@@ -389,7 +416,7 @@ struct SearchView: View {
             .foregroundColor(AppTheme.textDim(scheme))
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
+            .glassCard(scheme, cornerRadius: 16)
             .padding(.horizontal, 18)
             .padding(.bottom, 8)
         }
@@ -416,13 +443,13 @@ struct SearchView: View {
                     }
                 } label: {
                     Text("重试")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundColor(AppTheme.accentForeground(scheme))
                         .padding(.horizontal, 24)
                         .padding(.vertical, 10)
-                        .background(Capsule().fill(AppTheme.accent(scheme)))
+                        .glassChoice(scheme, selected: true)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPressStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if isLoading && items.isEmpty {
@@ -469,7 +496,7 @@ struct SearchView: View {
                                 isAccentBadge: album.isFavorite
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
@@ -485,13 +512,13 @@ struct SearchView: View {
                         }
                     } label: {
                         Text("加载更多（第 \(page + 1) 页）")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
                             .padding(.horizontal, 20)
                             .padding(.vertical, 9)
                             .liquidGlassPill(scheme)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressStyle())
                     .padding(.top, 18)
                 }
                 Color.clear.frame(height: 92)
@@ -508,7 +535,7 @@ struct SearchView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("已选标签 (\(selectedTags.count)/\(maxSelectedTags))")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.medium))
                             .foregroundColor(AppTheme.textDim(scheme))
                         Spacer()
                         if !selectedTags.isEmpty {
@@ -543,15 +570,15 @@ struct SearchView: View {
                                         HStack(spacing: 4) {
                                             Text("#\(tag)")
                                             Image(systemName: "xmark")
-                                                .font(.system(size: 9.5, weight: .bold))
+                                                .font(.system(size: 9.5, weight: .medium))
                                         }
-                                        .font(.caption.weight(.semibold))
+                                        .font(.caption.weight(.medium))
                                         .foregroundColor(AppTheme.accentForeground(scheme))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
-                                        .background(Capsule().fill(AppTheme.accent(scheme)))
+                                        .glassChoice(scheme, selected: true)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(GlassPressStyle())
                                 }
                             }
                         }
@@ -572,26 +599,26 @@ struct SearchView: View {
                                 Button("添加") {
                                     addCustomTag()
                                 }
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .foregroundColor(AppTheme.text(scheme))
                             }
                         }
                         .padding(.horizontal, 11)
                         .padding(.vertical, 8)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
+                        .glassCard(scheme, cornerRadius: 16)
 
                         Button {
                             startTagSearch(reset: true)
                         } label: {
                             Text("筛选")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .foregroundColor(AppTheme.accentForeground(scheme))
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 9)
-                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                                .glassChoice(scheme, selected: true)
                                 .opacity(selectedTags.isEmpty ? 0.35 : 1)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                         .disabled(selectedTags.isEmpty)
                     }
 
@@ -608,13 +635,13 @@ struct SearchView: View {
                                 }
                             } label: {
                                 Text(m.title)
-                                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                    .font(.system(size: 12, weight: active ? .medium : .regular))
                                     .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 5.5)
-                                    .background(Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
+                                    .glassChoice(scheme, selected: active)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
 
                         Spacer()
@@ -640,13 +667,13 @@ struct SearchView: View {
                             HStack(spacing: 3) {
                                 Text(tagTimeRange.title)
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: 10, weight: .medium))
                             }
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(tagTimeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5.5)
-                            .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
+                            .glassPill(scheme)
                         }
                     }
 
@@ -664,19 +691,19 @@ struct SearchView: View {
                                     }
                                 } label: {
                                     Text(item.title)
-                                        .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                        .font(.system(size: 12, weight: active ? .medium : .regular))
                                         .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 5.5)
-                                        .background(Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
+                                        .glassChoice(scheme, selected: active)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                         }
                     }
                 }
                 .padding(14)
-                .paperCard(scheme, cornerRadius: 16)
+                .glassCard(scheme, cornerRadius: 16)
                 .padding(.horizontal, 18)
 
                 // 官方分组标签选择器
@@ -723,13 +750,13 @@ struct SearchView: View {
                             startTagSearch(reset: true)
                         } label: {
                             Text("重试")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .foregroundColor(AppTheme.accentForeground(scheme))
                                 .padding(.horizontal, 20)
                                 .padding(.vertical, 8)
-                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                                .glassChoice(scheme, selected: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 36)
@@ -740,7 +767,7 @@ struct SearchView: View {
                             .font(.system(size: 32))
                             .foregroundColor(AppTheme.textDim(scheme))
                         Text("没有同时符合条件的漫画")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                         Text(tagFilterMode == .and ? "可尝试减少标签数量，或切换为「任一即可」模式" : "换一组标签试试")
                             .font(.caption)
                             .foregroundColor(AppTheme.textDim(scheme))
@@ -769,7 +796,7 @@ struct SearchView: View {
                                     isAccentBadge: album.isFavorite
                                 )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
                     }
                     .padding(.horizontal, 18)
@@ -785,13 +812,13 @@ struct SearchView: View {
                                 startTagSearch(reset: false)
                             } label: {
                                 Text("加载更多（第 \(tagPage + 1) 页）")
-                                    .font(.caption.weight(.semibold))
+                                    .font(.caption.weight(.medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 9)
                                     .liquidGlassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                             Spacer()
                         }
                         .padding(.top, 12)
@@ -818,18 +845,18 @@ struct SearchView: View {
             } label: {
                 HStack {
                     Text(title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundColor(AppTheme.text(scheme))
                     Text("\(tags.count)")
                         .font(.caption2)
                         .foregroundColor(AppTheme.textDim(scheme))
                     Spacer()
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption2.weight(.medium))
                         .foregroundColor(AppTheme.textDim(scheme))
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressStyle())
 
             if isExpanded {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 7)], spacing: 7) {
@@ -846,26 +873,21 @@ struct SearchView: View {
                             }
                         } label: {
                             Text(tag)
-                                .font(.caption.weight(picked ? .semibold : .regular))
+                                .font(.caption.weight(picked ? .medium : .regular))
                                 .lineLimit(1)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity)
                                 .foregroundColor(picked ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
-                                .background {
-                                    if picked {
-                                        Capsule().fill(AppTheme.accent(scheme))
-                                    }
-                                }
-                                .modifier(ConditionalGlassPill(enabled: !picked, scheme: scheme))
+                                .glassChoice(scheme, selected: picked)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
             }
         }
         .padding(12)
-        .paperCard(scheme, cornerRadius: 14)
+        .glassCard(scheme, cornerRadius: 14)
     }
 
     private func toggleSelectedTag(_ tag: String) {
@@ -960,7 +982,7 @@ struct SearchView: View {
                 .foregroundColor(AppTheme.textDim(scheme))
             VStack(alignment: .leading, spacing: 2) {
                 Text(author)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                     .foregroundColor(AppTheme.text(scheme))
                     .lineLimit(1)
                 Text(isFav ? "已在书架「作者」中收藏" : "收藏该作者，随时追更全部作品")
@@ -977,25 +999,20 @@ struct SearchView: View {
                         .foregroundColor(isFav ? AppTheme.starAccent(scheme) : AppTheme.accentForeground(scheme))
                     Text(isFav ? "已收藏" : "收藏作者")
                 }
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.medium))
                 .foregroundColor(isFav ? AppTheme.text(scheme) : AppTheme.accentForeground(scheme))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(
-                    Capsule().fill(isFav ? AppTheme.surface(scheme) : AppTheme.accent(scheme))
-                )
+                .glassChoice(scheme, selected: !isFav)
                 .overlay(
                     Capsule().stroke(isFav ? AppTheme.stroke(scheme) : Color.clear, lineWidth: 0.7)
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressStyle())
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
-        )
+        .glassCard(scheme, cornerRadius: 16)
     }
 
     private var recentHistoryView: some View {
@@ -1005,7 +1022,7 @@ struct SearchView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("最近搜索")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundColor(AppTheme.text(scheme))
                             Spacer()
                             Button("清空") {
@@ -1031,7 +1048,7 @@ struct SearchView: View {
                                         .foregroundColor(AppTheme.text(scheme))
                                         .glassPill(scheme)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                         }
                     }
@@ -1041,7 +1058,7 @@ struct SearchView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("热门搜索")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundColor(AppTheme.text(scheme))
                             Spacer()
                             Button("多标签组合 →") {
@@ -1070,7 +1087,7 @@ struct SearchView: View {
                                         .foregroundColor(AppTheme.text(scheme))
                                         .glassPill(scheme)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                         }
                     }
@@ -1080,7 +1097,7 @@ struct SearchView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("标签分类")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundColor(AppTheme.text(scheme))
                             Spacer()
                             Button("多选筛选 →") {
@@ -1136,6 +1153,8 @@ struct SearchView: View {
 
     private func selectCategory(_ cat: JMComicCategory) {
         selectedCategory = cat
+        timeRange = .all
+        scope = .all
         query = ""
         activeKeyword = ""
         searchNotice = nil
@@ -1227,6 +1246,7 @@ struct SearchView: View {
         let gen = taskController.beginNext()
         isLoading = true
         errorMessage = nil
+        categoriesExpanded = false
         activeKeyword = trimmed
         let reqOrder = orderOverride ?? order
         let baseScope = scopeOverride ?? scope
@@ -1273,20 +1293,6 @@ struct SearchView: View {
                     isLoading = false
                 }
             }
-        }
-    }
-}
-
-private struct ConditionalGlassPill: ViewModifier {
-    let enabled: Bool
-    let scheme: ColorScheme
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if enabled {
-            content.glassPill(scheme)
-        } else {
-            content
         }
     }
 }
@@ -1353,15 +1359,13 @@ struct ScopedSearchView: View {
                                     }
                                 } label: {
                                     Text(item.title)
-                                        .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                        .font(.system(size: 12, weight: active ? .medium : .regular))
                                         .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
                                         .padding(.horizontal, 11)
                                         .padding(.vertical, 6)
-                                        .background(
-                                            Capsule().fill(active ? AppTheme.accent(scheme) : scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                        )
+                                        .glassChoice(scheme, selected: active)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                         }
                         .padding(.leading, 18)
@@ -1387,13 +1391,13 @@ struct ScopedSearchView: View {
                         HStack(spacing: 3) {
                             Text(timeRange.title)
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 10, weight: .medium))
                         }
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(timeRange == .all ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
+                        .glassPill(scheme)
                     }
                     .padding(.trailing, 18)
                 }
@@ -1423,13 +1427,13 @@ struct ScopedSearchView: View {
                             startSearch(reset: true)
                         } label: {
                             Text("重试")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundColor(AppTheme.accentForeground(scheme))
                                 .padding(.horizontal, 24)
                                 .padding(.vertical, 10)
-                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                                .glassChoice(scheme, selected: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if isLoading && items.isEmpty {
@@ -1477,7 +1481,7 @@ struct ScopedSearchView: View {
                                         isAccentBadge: album.isFavorite
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                         }
                         .padding(.horizontal, 18)
@@ -1489,13 +1493,13 @@ struct ScopedSearchView: View {
                                 startSearch(reset: false)
                             } label: {
                                 Text("加载更多（第 \(page + 1) 页）")
-                                    .font(.caption.weight(.semibold))
+                                    .font(.caption.weight(.medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 9)
                                     .liquidGlassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                             .padding(.top, 18)
                         }
                         Color.clear.frame(height: 36)
@@ -1514,17 +1518,17 @@ struct ScopedSearchView: View {
                             dismiss()
                         } label: {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundColor(AppTheme.text(scheme))
                                 .frame(width: 40, height: 40)
                                 .liquidGlassCircle(scheme)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
 
                         Spacer()
 
                         Text(headerTitle)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
                             .lineLimit(1)
 
@@ -1541,12 +1545,12 @@ struct ScopedSearchView: View {
                                 showNotice(on ? "已收藏作者「\(request.keyword)」" : "已取消收藏作者「\(request.keyword)」")
                             } label: {
                                 Image(systemName: isFav ? "star.fill" : "star")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.system(size: 16, weight: .medium))
                                     .foregroundColor(isFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
                                     .frame(width: 40, height: 40)
                                     .liquidGlassCircle(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                             .accessibilityLabel(isFav ? "取消收藏作者" : "收藏作者")
                         } else {
                             Color.clear.frame(width: 40, height: 40)

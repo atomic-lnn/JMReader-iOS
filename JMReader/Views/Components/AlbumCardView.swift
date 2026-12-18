@@ -33,9 +33,9 @@ struct AlbumCardView: View {
                             .padding(.bottom, 7)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(AppTheme.stroke(scheme), lineWidth: 0.6)
                     )
                     .shadow(
@@ -47,25 +47,24 @@ struct AlbumCardView: View {
 
                 if let badge, !badge.isEmpty {
                     Text(badge)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.white)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(isAccentBadge ? AppTheme.starAccent(scheme) : Color.black.opacity(0.58))
-                        )
+                        .background(.thinMaterial, in: Capsule())
+                        .background(Color.black.opacity(isAccentBadge ? 0.7 : 0.5), in: Capsule())
+                        .environment(\.colorScheme, .dark)
                         .padding(7)
                 }
             }
 
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(title.isEmpty ? "未命名" : title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.subheadline)
                     .foregroundColor(AppTheme.text(scheme))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                    .frame(height: 37, alignment: .topLeading)
+                    .frame(minHeight: 38, alignment: .topLeading)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -74,6 +73,10 @@ struct AlbumCardView: View {
                         .lineLimit(1)
                 }
             }
+            .padding(.horizontal, 5)
+            .padding(.bottom, 6)
         }
+        .padding(5)
+        .glassCard(scheme, cornerRadius: 19)
     }
 }

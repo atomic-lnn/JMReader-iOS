@@ -391,7 +391,23 @@ struct DownloadedChapter: Identifiable, Codable, Hashable {
     let id: String
     let title: String
     let index: Int
-    let files: [String]         // 相对 downloads/<albumId>/ 的路径
+    let files: [String]         // 每一页的预期路径，缺页也保留原位置
+    var expectedCount: Int? = nil // 旧版曾压缩缺页，需要联网核对末页
+
+    static func paths(folder: String, count: Int) -> [String] {
+        (0..<count).map { folder + "/" + String(format: "%04d.jpg", $0 + 1) }
+    }
+
+    func normalized(remoteCount: Int? = nil) -> DownloadedChapter {
+        if remoteCount == nil, expectedCount == files.count { return self }
+        guard let first = files.first, let slash = first.lastIndex(of: "/") else { return self }
+        let last = files.compactMap { Int(($0 as NSString).lastPathComponent.components(separatedBy: ".")[0]) }.max() ?? 0
+        let count = max(files.count, last, remoteCount ?? expectedCount ?? 0)
+        guard count > 0, count <= 100_000 else { return self }
+        return DownloadedChapter(id: id, title: title, index: index,
+            files: Self.paths(folder: String(first[..<slash]), count: count),
+            expectedCount: remoteCount ?? expectedCount)
+    }
 }
 
 struct DownloadedAlbum: Identifiable, Codable, Hashable {
@@ -405,9 +421,16 @@ struct DownloadedAlbum: Identifiable, Codable, Hashable {
     }
 }
 
+struct DownloadPlan: Codable {
+    let id: String
+    let title: String
+    let chapters: [ChapterItem]
+}
+
 struct DownloadTaskState: Identifiable {
     enum Status: String {
         case running
+        case paused
         case done
         case failed
         case cancelled
@@ -540,13 +563,22 @@ struct AppSettings: Codable, Equatable {
     }
 }
 
+struct BookDisplay: Codable {
+    let mode: ReaderMode
+    let scale: ImageScaleMode
+    let spacing: PageSpacingMode
+    let width: Int
+}
+
 struct PersistedState: Codable {
+    var bookDisplay: [String: BookDisplay] = [:]
     var settings: AppSettings = AppSettings()
     var favorites: [String: FavoriteItem] = [:]
     var favoriteAuthors: [String: FavoriteAuthorItem] = [:]
     var history: [String: ReadingProgress] = [:]
     var searches: [String] = []
     var downloads: [String: DownloadedAlbum] = [:]
+    var pendingDownloads: [String: DownloadPlan] = [:]
     var bookmarks: [BookmarkItem] = []
     var cachedAPIDomains: [String] = []
     var domainsUpdatedAt: Double = 0
@@ -556,6 +588,8 @@ struct PersistedState: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        bookDisplay = try c.decodeIfPresent([String: BookDisplay].self, forKey: .bookDisplay) ?? [:]
+        pendingDownloads = try c.decodeIfPresent([String: DownloadPlan].self, forKey: .pendingDownloads) ?? [:]
         settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
         favorites = try c.decodeIfPresent([String: FavoriteItem].self, forKey: .favorites) ?? [:]
         favoriteAuthors = try c.decodeIfPresent([String: FavoriteAuthorItem].self, forKey: .favoriteAuthors) ?? [:]

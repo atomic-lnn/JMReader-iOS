@@ -45,13 +45,13 @@ struct AlbumDetailView: View {
                             Task { await load(forceRefresh: true) }
                         } label: {
                             Text("重试")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundColor(AppTheme.accentForeground(scheme))
                                 .padding(.horizontal, 24)
                                 .padding(.vertical, 10)
-                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                                .glassChoice(scheme, selected: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
 
                         if !store.isLoggedIn {
                             Button {
@@ -64,7 +64,7 @@ struct AlbumDetailView: View {
                                     .padding(.vertical, 10)
                                     .glassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
                     }
                 }
@@ -83,17 +83,17 @@ struct AlbumDetailView: View {
                             dismiss()
                         } label: {
                             Image(systemName: "chevron.left")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundColor(AppTheme.text(scheme))
                                 .frame(width: 40, height: 40)
                                 .liquidGlassCircle(scheme)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
 
                         Spacer()
 
                         Text("作品详情")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
 
                         Spacer()
@@ -177,7 +177,7 @@ struct AlbumDetailView: View {
                                 }
                             } label: {
                                 Image(systemName: "ellipsis")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.system(size: 16, weight: .medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .frame(width: 40, height: 40)
                                     .liquidGlassCircle(scheme)
@@ -233,16 +233,16 @@ struct AlbumDetailView: View {
                         HStack(alignment: .top, spacing: 16) {
                             CoverImageView(albumId: detail.id)
                                 .frame(width: 118, height: 158)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 15, style: .continuous)
                                         .stroke(AppTheme.stroke(scheme), lineWidth: 0.6)
                                 )
                                 .shadow(color: Color.black.opacity(scheme == .dark ? 0.45 : 0.14), radius: 12, y: 6)
 
                             VStack(alignment: .leading, spacing: 7) {
                                 Text(detail.title)
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.system(size: 18, weight: .medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .fixedSize(horizontal: false, vertical: true)
 
@@ -266,9 +266,9 @@ struct AlbumDetailView: View {
                                         .foregroundColor(AppTheme.text(scheme))
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3.5)
-                                        .background(Capsule().fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055)))
+                                        .glassPill(scheme)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(GlassPressStyle())
 
                                     Text("· \(detail.chapters.count) 话" +
                                          (detail.pageCount > 0 ? " · \(detail.pageCount) 页" : ""))
@@ -277,78 +277,82 @@ struct AlbumDetailView: View {
                                 }
 
                                 Spacer(minLength: 4)
-
-                                HStack(spacing: 8) {
-                                    Button {
-                                        let on = store.toggleFavorite(
-                                            id: detail.id,
-                                            title: detail.title,
-                                            authors: detail.authors
-                                        )
-                                        showNotice(on ? "已加入书架" : "已移出书架")
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: isFav ? "star.fill" : "star")
-                                                .foregroundColor(isFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
-                                            Text(isFav ? "已在书架" : "加入书架")
-                                        }
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(AppTheme.text(scheme))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 7)
-                                        .glassPill(scheme)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        store.startDownload(album: detail)
-                                        showNotice("已加入离线下载队列")
-                                    } label: {
-                                        Image(systemName: "arrow.down.circle")
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundColor(AppTheme.text(scheme))
-                                            .padding(.horizontal, 11)
-                                            .padding(.vertical, 7)
-                                            .glassPill(scheme)
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        if store.isLoggedIn {
-                                            Task { await likeCurrentAlbum(detail.id) }
-                                        } else {
-                                            showingLoginSheet = true
-                                        }
-                                    } label: {
-                                        Image(systemName: hasLiked ? "heart.fill" : "heart")
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundColor(hasLiked ? .pink : AppTheme.text(scheme))
-                                            .padding(.horizontal, 11)
-                                            .padding(.vertical, 7)
-                                            .glassPill(scheme)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(isLiking)
-
-                                    if store.isLoggedIn {
-                                        let isCloudFav = store.cloudFavoriteIds.contains(detail.id)
-                                        Button {
-                                            Task { await toggleCloudFav(detail.id) }
-                                        } label: {
-                                            Image(systemName: isCloudFav ? "icloud.fill" : "icloud")
-                                                .font(.system(size: 14, weight: .semibold))
-                                                .foregroundColor(isCloudFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
-                                                .padding(.horizontal, 11)
-                                                .padding(.vertical, 7)
-                                                .glassPill(scheme)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(isTogglingCloudFav)
-                                    }
-                                }
                             }
                         }
+                        .padding(12)
+                        .glassCard(scheme, cornerRadius: 24)
                         .padding(.top, 56)
+
+                        HStack(spacing: 12) {
+                            Button {
+                                let on = store.toggleFavorite(
+                                    id: detail.id,
+                                    title: detail.title,
+                                    authors: detail.authors
+                                )
+                                showNotice(on ? "已加入书架" : "已移出书架")
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: isFav ? "star.fill" : "star")
+                                        .foregroundColor(isFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
+                                    Text(isFav ? "已在书架" : "加入书架")
+                                }
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .glassPill(scheme)
+                            }
+                            .buttonStyle(GlassPressStyle())
+                            Spacer(minLength: 0)
+
+                            Button {
+                                store.startDownload(album: detail)
+                                showNotice("已加入离线下载队列")
+                            } label: {
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(AppTheme.text(scheme))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 7)
+                                    .glassPill(scheme)
+                            }
+                            .buttonStyle(GlassPressStyle())
+
+                            Button {
+                                if store.isLoggedIn {
+                                    Task { await likeCurrentAlbum(detail.id) }
+                                } else {
+                                    showingLoginSheet = true
+                                }
+                            } label: {
+                                Image(systemName: hasLiked ? "heart.fill" : "heart")
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(AppTheme.text(scheme))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 7)
+                                    .glassPill(scheme)
+                            }
+                            .buttonStyle(GlassPressStyle())
+                            .disabled(isLiking)
+
+                            if store.isLoggedIn {
+                                let isCloudFav = store.cloudFavoriteIds.contains(detail.id)
+                                Button {
+                                    Task { await toggleCloudFav(detail.id) }
+                                } label: {
+                                    Image(systemName: isCloudFav ? "icloud.fill" : "icloud")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundColor(isCloudFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
+                                        .padding(.horizontal, 11)
+                                        .padding(.vertical, 7)
+                                        .glassPill(scheme)
+                                }
+                                .buttonStyle(GlassPressStyle())
+                                .disabled(isTogglingCloudFav)
+                            }
+                        }
+                        .padding(.horizontal, 4)
 
                         if let noticeText {
                             Text(noticeText)
@@ -368,12 +372,12 @@ struct AlbumDetailView: View {
                                                 onTagSearch(SearchRequest(keyword: author, scope: .author))
                                             } label: {
                                                 Text("@\(author)")
-                                                    .font(.caption.weight(.semibold))
+                                                    .font(.caption.weight(.medium))
                                                     .padding(.leading, 11)
                                                     .padding(.trailing, 5)
                                                     .padding(.vertical, 6)
                                             }
-                                            .buttonStyle(.plain)
+                                            .buttonStyle(GlassPressStyle())
 
                                             Button {
                                                 let on = store.toggleFavoriteAuthor(author, sampleAlbumId: detail.id)
@@ -381,7 +385,7 @@ struct AlbumDetailView: View {
                                                 showNotice(on ? "已收藏作者「\(author)」" : "已取消收藏作者「\(author)」")
                                             } label: {
                                                 Image(systemName: authorFav ? "star.fill" : "star")
-                                                    .font(.system(size: 11.5, weight: .semibold))
+                                                    .font(.system(size: 11.5, weight: .medium))
                                                     .foregroundColor(
                                                         authorFav
                                                             ? AppTheme.starAccent(scheme)
@@ -391,11 +395,11 @@ struct AlbumDetailView: View {
                                                     .padding(.trailing, 10)
                                                     .padding(.vertical, 6)
                                             }
-                                            .buttonStyle(.plain)
+                                            .buttonStyle(GlassPressStyle())
                                             .accessibilityLabel(authorFav ? "取消收藏作者 \(author)" : "收藏作者 \(author)")
                                         }
                                         .foregroundColor(AppTheme.accentForeground(scheme))
-                                        .background(Capsule().fill(AppTheme.accent(scheme)))
+                                        .glassChoice(scheme, selected: true)
                                         .contentShape(Capsule())
                                     }
                                     ForEach(detail.tags, id: \.self) { tag in
@@ -408,7 +412,7 @@ struct AlbumDetailView: View {
                                         .foregroundColor(AppTheme.text(scheme))
                                         .glassPill(scheme)
                                         .contentShape(Capsule())
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(GlassPressStyle())
                                     }
                                 }
                             }
@@ -445,7 +449,7 @@ struct AlbumDetailView: View {
                                         .font(.caption.weight(.medium))
                                         .foregroundColor(AppTheme.text(scheme))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
 
                                 if let progress {
                                     Button {
@@ -457,7 +461,7 @@ struct AlbumDetailView: View {
                                             .font(.caption.weight(.medium))
                                             .foregroundColor(AppTheme.text(scheme))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(GlassPressStyle())
                                 }
                             }
 
@@ -466,10 +470,7 @@ struct AlbumDetailView: View {
                                     .font(.subheadline)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                    )
+                                    .glassCard(scheme, cornerRadius: 16)
                             }
 
                             if selectingChapters {
@@ -501,14 +502,14 @@ struct AlbumDetailView: View {
                                         selectedChapterIds.removeAll()
                                     } label: {
                                         Text("下载所选 (\(selectedChapterIds.count))")
-                                            .font(.caption.weight(.semibold))
+                                            .font(.caption.weight(.medium))
                                             .foregroundColor(AppTheme.accentForeground(scheme))
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 7)
-                                            .background(Capsule().fill(AppTheme.accent(scheme)))
+                                            .glassChoice(scheme, selected: true)
                                             .opacity(selectedChapterIds.isEmpty ? 0.35 : 1)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(GlassPressStyle())
                                     .disabled(selectedChapterIds.isEmpty)
                                 }
                             }
@@ -543,24 +544,24 @@ struct AlbumDetailView: View {
                                                 .foregroundColor(AppTheme.textDim(scheme))
                                                 .frame(width: 26, alignment: .leading)
                                             Text(ch.title)
-                                                .font(.subheadline.weight(isCurrent ? .semibold : .regular))
+                                                .font(.subheadline.weight(isCurrent ? .medium : .regular))
                                                 .foregroundColor(isRead ? AppTheme.textDim(scheme) : AppTheme.text(scheme))
                                                 .lineLimit(1)
                                             Spacer()
                                             if isCurrent, let p = progress {
                                                 Text("在读 \(p.page)/\(max(1, p.count))")
-                                                    .font(.caption2.weight(.semibold))
+                                                    .font(.caption2.weight(.medium))
                                                     .foregroundColor(AppTheme.text(scheme))
                                                     .padding(.horizontal, 9)
                                                     .padding(.vertical, 4)
-                                                    .background(Capsule().fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
+                                                    .glassPill(scheme)
                                             } else if isRead {
                                                 Image(systemName: "checkmark")
-                                                    .font(.caption.weight(.semibold))
+                                                    .font(.caption.weight(.medium))
                                                     .foregroundColor(AppTheme.textDim(scheme))
                                             } else {
                                                 Image(systemName: "chevron.right")
-                                                    .font(.caption2.weight(.semibold))
+                                                    .font(.caption2.weight(.medium))
                                                     .foregroundColor(AppTheme.textDim(scheme).opacity(0.6))
                                             }
                                         }
@@ -568,10 +569,10 @@ struct AlbumDetailView: View {
                                         .padding(.vertical, 13)
                                         .background(
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .fill(isCurrent ? AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94) : Color.clear)
+                                                .fill(isCurrent ? AppTheme.accent(scheme).opacity(0.10) : Color.clear)
                                         )
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(GlassPressStyle())
                                     .id("ch-\(ch.index)")
 
                                     if rowOffset < filteredChapters.count - 1 && !isCurrent {
@@ -581,15 +582,7 @@ struct AlbumDetailView: View {
                                 }
                             }
                             .padding(6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .stroke(AppTheme.stroke(scheme), lineWidth: 0.5)
-                            )
-                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
+                            .glassCard(scheme, cornerRadius: 20)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -606,7 +599,7 @@ struct AlbumDetailView: View {
                             if let progress {
                                 let chTitle = detail.chapters.first { $0.index == progress.chapterIndex }?.title ?? "第 \(progress.chapterIndex) 话"
                                 Text(chTitle)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .lineLimit(1)
                                 Text("上次读到 \(progress.page) / \(max(1, progress.count)) 页")
@@ -614,7 +607,7 @@ struct AlbumDetailView: View {
                                     .foregroundColor(AppTheme.textDim(scheme))
                             } else {
                                 Text(detail.chapters.first?.title ?? "第 1 话")
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .lineLimit(1)
                                 Text("共 \(detail.chapters.count) 话 · 点击开始阅读")
@@ -633,13 +626,13 @@ struct AlbumDetailView: View {
                             }
                         } label: {
                             Text(progress != nil ? "继续阅读" : "开始阅读")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.subheadline.weight(.medium))
                                 .foregroundColor(AppTheme.accentForeground(scheme))
                                 .padding(.horizontal, 22)
                                 .padding(.vertical, 12)
-                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                                .glassChoice(scheme, selected: true)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                     .padding(.leading, 18)
                     .padding(.trailing, 8)

@@ -39,7 +39,22 @@ struct ReaderLaunchConfig: Identifiable {
     }
 }
 
+private struct PageFrames: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 struct ReaderView: View {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var visiblePages = Set<Int>()
+    @State private var lowData = false
+    @State private var bookOnly = false
+    @State private var zoomedPages = Set<Int>()
+    @State private var hideTask: Task<Void, Never>?
+
     @EnvironmentObject private var store: LocalStore
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
@@ -89,7 +104,13 @@ struct ReaderView: View {
     @State private var scrollBasePanX: CGFloat = 0
     @State private var doublePageZoomed: Bool = false
 
-    private let keepRadius = 6
+    private var canSwipeBack: Bool {
+        switch readMode {
+        case .scroll: return scrollZoom <= 1.03
+        case .single: return zoomedPages.isEmpty
+        case .double: return !doublePageZoomed
+        }
+    }
 
     var body: some View {
         ZStack {
@@ -107,7 +128,7 @@ struct ReaderView: View {
                 VStack(spacing: 14) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.largeTitle)
-                        .foregroundColor(.orange)
+                        .foregroundColor(.primary)
                     Text("章节加载失败")
                         .font(.headline)
                         .foregroundColor(AppTheme.text(barScheme))
@@ -124,9 +145,9 @@ struct ReaderView: View {
                             .foregroundColor(AppTheme.accentForeground(barScheme))
                             .padding(.horizontal, 24)
                             .padding(.vertical, 10)
-                            .background(Capsule().fill(AppTheme.accent(barScheme)))
+                            .glassChoice(barScheme, selected: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressStyle())
                 }
             } else if totalPages == 0 {
                 Text("本章节暂无图片")
@@ -153,8 +174,11 @@ struct ReaderView: View {
                     }
                     Spacer()
                     if showDisplayPanel {
-                        displaySettingsPanel
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        ScrollView {
+                            displaySettingsPanel
+                        }
+                        .frame(maxHeight: 430)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     bottomBar
                 }
@@ -170,7 +194,34 @@ struct ReaderView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .swipeBack {
+        .onChange(of: phase) { value in
+            if value != .active {
+                flushProgressSave()
+                store.flushSave()
+            }
+        }
+        .onChange(of: currentPage) { _ in
+            if totalPages > 0 { scheduleProgressSave() }
+            if showBars { scheduleHide() }
+        }
+        .onChange(of: readMode) { _ in
+            zoomedPages.removeAll()
+            doublePageZoomed = false
+            visiblePages.removeAll()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            PageMemoryCache.shared.clear()
+            CoverMemoryCache.shared.clear()
+            let needed = visiblePages.union([currentPage, currentPage < totalPages ? currentPage + 1 : currentPage])
+            loadedImages = loadedImages.filter { needed.contains($0.key) }
+            stitchedCache.removeAll()
+        }
+        .onChange(of: showBars) { _ in scheduleHide() }
+        .onChange(of: showDisplayPanel) { _ in scheduleHide() }
+        .onChange(of: showChapterSheet) { _ in scheduleHide() }
+        .onChange(of: isLoadingChapter) { _ in scheduleHide() }
+        .onChange(of: voiceOver) { _ in scheduleHide() }
+        .swipeBack(enabled: canSwipeBack) {
             flushProgressSave()
             dismiss()
         }
@@ -181,10 +232,12 @@ struct ReaderView: View {
                 .presentationDragIndicator(.visible)
         }
         .task {
-            readMode = store.settings.readerMode
-            scaleMode = store.settings.imageScaleMode
-            pageSpacing = store.settings.pageSpacing
-            widthPercent = store.settings.readerWidthPercent
+            let saved = store.display(for: config.albumId)
+            bookOnly = saved != nil
+            readMode = saved?.mode ?? store.settings.readerMode
+            scaleMode = saved?.scale ?? store.settings.imageScaleMode
+            pageSpacing = saved?.spacing ?? store.settings.pageSpacing
+            widthPercent = saved?.width ?? store.settings.readerWidthPercent
             autoStitchSlices = store.settings.autoStitchSlices
             keepAwake = store.settings.keepScreenAwake
             dimInDark = store.settings.dimImagesInDarkMode
@@ -195,6 +248,7 @@ struct ReaderView: View {
             await openChapter(startIdx, targetPage: max(1, config.initialPage))
         }
         .onDisappear {
+            hideTask?.cancel()
             UIApplication.shared.isIdleTimerDisabled = false
             pageTasks.values.forEach { $0.cancel() }
             pageTasks.removeAll()
@@ -232,12 +286,11 @@ struct ReaderView: View {
                         ForEach(1...max(1, totalPages), id: \.self) { pageNum in
                             scrollPageCell(pageNum, pageWidth: pageW)
                                 .id(pageNum)
-                                .onAppear {
-                                    if pendingScrollTarget == nil && currentPage != pageNum {
-                                        currentPage = pageNum
-                                        scheduleProgressSave()
+                                .background {
+                                    GeometryReader { page in
+                                        Color.clear.preference(key: PageFrames.self,
+                                            value: [pageNum: page.frame(in: .named("readerViewport"))])
                                     }
-                                    loadWindow(around: pageNum)
                                 }
                         }
                         chapterEndCard
@@ -248,6 +301,18 @@ struct ReaderView: View {
                     .frame(width: containerW)
                     .scaleEffect(scrollZoom, anchor: .center)
                     .offset(x: scrollPanX)
+                }
+                .coordinateSpace(name: "readerViewport")
+                .onPreferenceChange(PageFrames.self) { frames in
+                    guard pendingScrollTarget == nil, totalPages > 0 else { return }
+                    let visible = frames.filter { $0.value.maxY > 0 && $0.value.minY < geo.size.height }
+                    guard let focus = ReadingPolicy.focus(visible, height: geo.size.height),
+                          focus <= totalPages else { return }
+                    let pages = Set(visible.keys)
+                    guard pages != visiblePages || currentPage != focus else { return }
+                    visiblePages = pages
+                    currentPage = focus
+                    loadWindow(around: focus)
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -302,16 +367,19 @@ struct ReaderView: View {
                 }
                 .onAppear {
                     if let target = pendingScrollTarget {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        let gen = chapterGen
+                        DispatchQueue.main.async {
+                            guard gen == chapterGen, pendingScrollTarget == target else { return }
                             proxy.scrollTo(target, anchor: .top)
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                pendingScrollTarget = nil
+                            DispatchQueue.main.async {
+                                if gen == chapterGen { pendingScrollTarget = nil }
                             }
                         }
                     }
                 }
                 .onChange(of: sliderJumpTrigger) { target in
                     if let target {
+                        pendingScrollTarget = nil
                         proxy.scrollTo(target, anchor: .top)
                         sliderJumpTrigger = nil
                     }
@@ -348,7 +416,11 @@ struct ReaderView: View {
                                 image: img,
                                 scaleMode: scaleMode,
                                 widthPercent: widthPercent,
-                                onSingleTap: toggleBars
+                                onSingleTap: toggleBars,
+                                onZoomChanged: { zoomed in
+                                    if zoomed { zoomedPages.insert(startPage) }
+                                    else { zoomedPages.remove(startPage) }
+                                }
                             )
                             .frame(width: geo.size.width, height: geo.size.height)
                         } else if failedPages.contains(startPage) {
@@ -371,9 +443,7 @@ struct ReaderView: View {
                         guard sKey.hasPrefix("\(chapterGen)-") else { return }
                         storeStitchedImage(stitched, forKey: sKey)
                     }
-                    .onAppear {
-                        loadWindow(around: startPage)
-                    }
+                    .onDisappear { zoomedPages.remove(startPage) }
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -382,7 +452,6 @@ struct ReaderView: View {
         .ignoresSafeArea()
         .onChange(of: currentPage) { page in
             loadWindow(around: page)
-            scheduleProgressSave()
         }
     }
 
@@ -558,7 +627,7 @@ struct ReaderView: View {
             VStack(spacing: 8) {
                 Image(systemName: "arrow.clockwise")
                     .font(.title2)
-                Text("第 \(pageNum) 页加载失败，点击重试")
+                Text(localFiles.isEmpty ? "第 \(pageNum) 页加载失败，点击重试" : "第 \(pageNum) 页缺失，点击联网补下")
                     .font(.caption)
             }
             .foregroundColor(AppTheme.textDim(scheme))
@@ -587,9 +656,9 @@ struct ReaderView: View {
                         .foregroundColor(AppTheme.accentForeground(scheme))
                         .padding(.horizontal, 22)
                         .padding(.vertical, 10)
-                        .background(Capsule().fill(AppTheme.accent(scheme)))
+                        .glassChoice(scheme, selected: true)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPressStyle())
             } else {
                 Button("返回详情") {
                     flushProgressSave()
@@ -613,7 +682,7 @@ struct ReaderView: View {
         HStack(spacing: 10) {
             Image(systemName: "rectangle.split.1x2")
                 .font(.caption)
-                .foregroundColor(.orange)
+                .foregroundColor(.primary)
 
             Text(autoStitchSlices ? "检测到切片长图，已自动拼合碎片" : "检测到切片长图，建议切换连续滚动")
                 .font(.caption)
@@ -626,10 +695,7 @@ struct ReaderView: View {
                 readMode = .scroll
                 resetScrollZoom()
                 dismissedSliceHint = true
-                store.updateSettings {
-                    $0.readerMode = .scroll
-                    $0.pageSpacing = .seamless
-                }
+                saveDisplay()
                 loadWindow(around: currentPage)
             } label: {
                 Text("连续滚动")
@@ -637,9 +703,9 @@ struct ReaderView: View {
                     .foregroundColor(AppTheme.accentForeground(barScheme))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .background(Capsule().fill(AppTheme.accent(barScheme)))
+                    .glassChoice(barScheme, selected: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressStyle())
 
             Button {
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -651,7 +717,7 @@ struct ReaderView: View {
                     .foregroundColor(AppTheme.textDim(barScheme))
                     .padding(4)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressStyle())
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -717,13 +783,9 @@ struct ReaderView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
-        .overlay(
-            Rectangle()
-                .frame(height: 0.5)
-                .foregroundColor(AppTheme.stroke(barScheme)),
-            alignment: .bottom
-        )
+        .glassCard(barScheme, cornerRadius: 22)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
     }
 
     private var displaySettingsPanel: some View {
@@ -735,10 +797,11 @@ struct ReaderView: View {
                 HStack(spacing: 8) {
                     ForEach(ReaderMode.allCases) { mode in
                         pillButton(mode.title, active: readMode == mode) {
-                            pendingScrollTarget = currentPage > 1 ? currentPage : nil
+                            guard mode != readMode else { return }
+                            pendingScrollTarget = mode == .scroll && currentPage > 1 ? currentPage : nil
                             readMode = mode
                             resetScrollZoom()
-                            store.updateSettings { $0.readerMode = mode }
+                            saveDisplay()
                             loadWindow(around: currentPage)
                         }
                     }
@@ -754,7 +817,7 @@ struct ReaderView: View {
                         ForEach(ImageScaleMode.allCases) { mode in
                             pillButton(mode.title, active: scaleMode == mode) {
                                 scaleMode = mode
-                                store.updateSettings { $0.imageScaleMode = mode }
+                                saveDisplay()
                             }
                         }
                     }
@@ -778,7 +841,7 @@ struct ReaderView: View {
                         ForEach(PageSpacingMode.allCases) { sp in
                             pillButton(sp.title, active: pageSpacing == sp) {
                                 pageSpacing = sp
-                                store.updateSettings { $0.pageSpacing = sp }
+                                saveDisplay()
                             }
                         }
                     }
@@ -804,7 +867,7 @@ struct ReaderView: View {
                             if clamped != widthPercent {
                                 widthPercent = clamped
                                 resetScrollZoom()
-                                store.updateSettings { $0.readerWidthPercent = clamped }
+                                saveDisplay()
                             }
                         }
                     ),
@@ -825,6 +888,17 @@ struct ReaderView: View {
                     store.updateSettings { $0.dimImagesInDarkMode = dimInDark }
                 }
             }
+
+            Toggle("为本书单独记住显示设置", isOn: Binding(
+                get: { bookOnly },
+                set: { enabled in
+                    bookOnly = enabled
+                    if enabled { saveDisplay() }
+                    else { store.setDisplay(nil, for: config.albumId) }
+                }
+            ))
+            .font(.subheadline)
+            .tint(AppTheme.accent(barScheme))
 
             if config.localAlbum == nil && !availableImageDomains.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -850,16 +924,13 @@ struct ReaderView: View {
                                     }
                                 } label: {
                                     Text("线路 \(idx + 1)")
-                                        .font(.caption.weight(active ? .semibold : .regular))
+                                        .font(.caption.weight(active ? .medium : .regular))
                                         .foregroundColor(active ? AppTheme.accentForeground(barScheme) : AppTheme.text(barScheme))
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(active ? AppTheme.accent(barScheme) : AppTheme.card(barScheme))
-                                        )
+                                        .glassChoice(barScheme, selected: active)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                         }
                     }
@@ -868,31 +939,24 @@ struct ReaderView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
-        .background(.ultraThinMaterial)
-        .overlay(
-            Rectangle()
-                .frame(height: 0.5)
-                .foregroundColor(AppTheme.stroke(barScheme)),
-            alignment: .top
-        )
+        .glassCard(barScheme, cornerRadius: 22)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
     }
 
     private func pillButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(active ? .semibold : .regular))
+                .font(.caption.weight(active ? .medium : .regular))
                 .foregroundColor(active ? AppTheme.accentForeground(barScheme) : AppTheme.text(barScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(active ? AppTheme.accent(barScheme) : AppTheme.card(barScheme))
-                )
+                .glassChoice(barScheme, selected: active)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle())
     }
 
     private var bottomBar: some View {
@@ -963,12 +1027,12 @@ struct ReaderView: View {
                     }
                 } label: {
                     Label("设置", systemImage: "slider.horizontal.3")
-                        .font(.subheadline.weight(showDisplayPanel ? .semibold : .regular))
+                        .font(.subheadline.weight(showDisplayPanel ? .medium : .regular))
                         .foregroundColor(AppTheme.text(barScheme))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPressStyle())
 
                 Button {
                     showDisplayPanel = false
@@ -980,18 +1044,14 @@ struct ReaderView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPressStyle())
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .background(.ultraThinMaterial)
-        .overlay(
-            Rectangle()
-                .frame(height: 0.5)
-                .foregroundColor(AppTheme.stroke(barScheme)),
-            alignment: .top
-        )
+        .glassCard(barScheme, cornerRadius: 22)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
     }
 
     private var chapterDrawerSheet: some View {
@@ -1020,7 +1080,7 @@ struct ReaderView: View {
                                         .foregroundColor(AppTheme.textDim(scheme))
                                         .frame(width: 28, alignment: .leading)
                                     Text(ch.title)
-                                        .font(.subheadline.weight(idx == chapterIndex ? .semibold : .regular))
+                                        .font(.subheadline.weight(idx == chapterIndex ? .medium : .regular))
                                         .foregroundColor(AppTheme.text(scheme))
                                     Spacer()
                                     if idx == chapterIndex {
@@ -1029,10 +1089,12 @@ struct ReaderView: View {
                                             .foregroundColor(AppTheme.accentForeground(scheme))
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 3)
-                                            .background(Capsule().fill(AppTheme.accent(scheme)))
+                                            .glassChoice(scheme, selected: true)
                                     }
                                 }
                             }
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear.glassCard(scheme).padding(.vertical, 2))
                         }
                     }
                 } else {
@@ -1081,6 +1143,8 @@ struct ReaderView: View {
                                             .foregroundColor(AppTheme.textDim(scheme))
                                     }
                                 }
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear.glassCard(scheme).padding(.vertical, 2))
                             }
                             .onDelete { offsets in
                                 for idx in offsets {
@@ -1091,12 +1155,39 @@ struct ReaderView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(AppTheme.ambientBackground(scheme))
             .navigationTitle(drawerTab == 0 ? "目录（共 \(config.chapters.count) 话）" : "本书书签")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
 
     // MARK: - Helpers & Loading
+
+    private func saveDisplay() {
+        if bookOnly {
+            store.setDisplay(BookDisplay(mode: readMode, scale: scaleMode, spacing: pageSpacing, width: widthPercent),
+                             for: config.albumId)
+        } else {
+            store.updateSettings {
+                $0.readerMode = readMode
+                $0.imageScaleMode = scaleMode
+                $0.pageSpacing = pageSpacing
+                $0.readerWidthPercent = widthPercent
+            }
+        }
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        guard showBars, !isLoadingChapter, chapterError == nil, !voiceOver,
+              !showDisplayPanel, !showChapterSheet else { return }
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, !voiceOver else { return }
+            withAnimation(.easeOut(duration: 0.18)) { showBars = false }
+        }
+    }
 
     private func toggleBars() {
         withAnimation(.easeInOut(duration: 0.2)) {
@@ -1199,7 +1290,6 @@ struct ReaderView: View {
                 let nextPage = groups[nextIdx].id
                 currentPage = nextPage
                 loadWindow(around: nextPage)
-                scheduleProgressSave()
             } else if chapterIndex + 1 < config.chapters.count {
                 Task { await openChapter(chapterIndex + 1, targetPage: 1) }
             }
@@ -1209,7 +1299,6 @@ struct ReaderView: View {
                 let nextPage = groups[targetIdx].id
                 currentPage = nextPage
                 loadWindow(around: nextPage)
-                scheduleProgressSave()
             } else if chapterIndex > 0 {
                 Task { await openChapter(chapterIndex - 1, targetPage: Int.max) }
             }
@@ -1221,12 +1310,14 @@ struct ReaderView: View {
         if totalPages > 0 {
             flushProgressSave()
         }
+        visiblePages.removeAll()
+        zoomedPages.removeAll()
         chapterGen += 1
         let gen = chapterGen
         pageTasks.values.forEach { $0.cancel() }
         pageTasks.removeAll()
         chapterIndex = index
-        currentPage = max(1, targetPage)
+        currentPage = targetPage == Int.max ? 1 : max(1, targetPage)
         totalPages = 0
         photoDetail = nil
         localFiles = []
@@ -1263,7 +1354,9 @@ struct ReaderView: View {
         let ch = config.chapters[index]
         do {
             let detail = try await store.api.chapter(photoId: ch.id)
-            guard gen == chapterGen else { return }
+            let limited = await store.api.lowDataConnection()
+            guard gen == chapterGen, !Task.isCancelled else { return }
+            lowData = limited
             photoDetail = detail
             totalPages = detail.imageNames.count
             currentPage = min(max(1, targetPage), max(1, totalPages))
@@ -1279,27 +1372,20 @@ struct ReaderView: View {
 
     private func loadWindow(around center: Int) {
         guard totalPages > 0 else { return }
-        let preload = max(1, store.settings.preloadPages)
-        let minAhead = (readMode == .double ? 4 : 2)
-        let ahead = min(totalPages, center + max(preload + 1, minAhead))
-        let behind = max(1, center - 2)
-        var ordered: [Int] = [center]
-        let maxDelta = max(center - behind, ahead - center)
-        if maxDelta > 0 {
-            for delta in 1...maxDelta {
-                if center + delta <= ahead { ordered.append(center + delta) }
-                if center - delta >= behind { ordered.append(center - delta) }
-            }
+        let ordered = ReadingPolicy.window(center: center, total: totalPages, preload: store.settings.preloadPages,
+                                           double: readMode == .double, limited: localFiles.isEmpty && lowData)
+        let visible = readMode == .scroll ? visiblePages : Set<Int>()
+        let keep = Set(ordered).union(visible)
+        if let photo = photoDetail, inFlightPages.contains(center), photo.imageNames.indices.contains(center - 1) {
+            Task { await store.api.prioritizePage(photoId: photo.id, imageName: photo.imageNames[center - 1]) }
         }
-        for p in ordered {
+        for p in ordered + visible.subtracting(ordered).sorted() where !failedPages.contains(p) {
             loadPage(p, force: false)
         }
-        let lo = max(1, center - keepRadius)
-        let hi = min(totalPages, center + keepRadius)
-        for key in Array(loadedImages.keys) where key < lo || key > hi {
+        for key in Array(loadedImages.keys) where !keep.contains(key) {
             loadedImages.removeValue(forKey: key)
         }
-        for key in Array(pageTasks.keys) where key < lo || key > hi {
+        for key in Array(pageTasks.keys) where !keep.contains(key) {
             pageTasks[key]?.cancel()
             pageTasks.removeValue(forKey: key)
             inFlightPages.remove(key)
@@ -1320,7 +1406,12 @@ struct ReaderView: View {
 
         if !localFiles.isEmpty {
             let url = localFiles[pageNum - 1]
+            let chapterId = config.chapters[chapterIndex].id
             pageTasks[pageNum] = Task {
+                if forceRefresh {
+                    _ = await store.repairPage(albumId: config.albumId, chapterId: chapterId, index: pageNum - 1)
+                    guard gen == chapterGen && !Task.isCancelled else { return }
+                }
                 let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
                     guard let data = try? Data(contentsOf: url) else { return nil }
                     return ImageSizingHelper.decode(data, maxPixelDimension: 4096)
@@ -1350,12 +1441,16 @@ struct ReaderView: View {
         let pid = photo.id
         let sid = photo.scrambleId
 
+        let visible = pageNum == currentPage || visiblePages.contains(pageNum) ||
+            (readMode == .double && pageNum == currentPage + 1)
         pageTasks[pageNum] = Task {
             do {
+                if !visible { try await Task.sleep(nanoseconds: 75_000_000) }
                 let ui = try await store.api.fetchPageImage(
                     photoId: pid,
                     imageName: imgName,
                     scrambleId: sid,
+                    visible: visible,
                     forceRefresh: forceRefresh
                 )
                 guard gen == chapterGen && !Task.isCancelled else { return }

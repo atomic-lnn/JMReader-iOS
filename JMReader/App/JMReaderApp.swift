@@ -41,7 +41,10 @@ struct JMReaderApp: App {
                                     authenticate()
                                 }
                                 .buttonStyle(.borderedProminent)
+                                .tint(.primary)
                             }
+                            .padding(28)
+                            .glassCard(preferredScheme ?? .light, cornerRadius: 28)
                         }
                     }
                     .transition(.opacity)
@@ -204,27 +207,27 @@ struct MainTabView: View {
                 VStack {
                     HStack(spacing: 10) {
                         Image(systemName: "doc.on.clipboard")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
                         Text("检测到车号 JM\(code)")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
                         Spacer()
                         Button("直达") {
                             clipboardCode = nil
                             quickJumpAlbum = IdentifiableAlbumID(id: code)
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.medium))
                         .foregroundColor(AppTheme.accentForeground(scheme))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(Capsule().fill(AppTheme.accent(scheme)))
+                        .glassChoice(scheme, selected: true)
 
                         Button {
                             withAnimation { clipboardCode = nil }
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .foregroundColor(AppTheme.textDim(scheme))
                         }
                     }
@@ -262,30 +265,16 @@ struct MainTabView: View {
                             }
                         } label: {
                             Image(systemName: "magnifyingglass")
-                                .font(.system(size: 20, weight: selectedTab == .search ? .bold : .medium))
+                                .font(.system(size: 20, weight: .medium))
                                 .foregroundColor(
                                     selectedTab == .search
                                         ? AppTheme.accentForeground(scheme)
                                         : AppTheme.text(scheme)
                                 )
                                 .frame(width: 58, height: 58)
-                                .background {
-                                    if selectedTab == .search {
-                                        Circle().fill(AppTheme.accent(scheme))
-                                    } else {
-                                        Circle()
-                                            .fill(.ultraThinMaterial)
-                                            .overlay(Circle().stroke(AppTheme.glassBorder(scheme), lineWidth: 0.9))
-                                    }
-                                }
-                                .shadow(
-                                    color: Color.black.opacity(scheme == .dark ? 0.36 : 0.09),
-                                    radius: 12,
-                                    x: 0,
-                                    y: 5
-                                )
+                                .glassChoice(scheme, selected: selectedTab == .search)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
@@ -310,9 +299,9 @@ struct MainTabView: View {
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: active ? activeIcon : icon)
-                    .font(.system(size: 18, weight: active ? .semibold : .regular))
+                    .font(.system(size: 18, weight: active ? .medium : .regular))
                 Text(title)
-                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                    .font(.system(size: 10.5, weight: active ? .medium : .regular))
             }
             .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
             .frame(maxWidth: .infinity)
@@ -324,7 +313,7 @@ struct MainTabView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle())
     }
 
     private func jumpToSearch(_ req: SearchRequest) {

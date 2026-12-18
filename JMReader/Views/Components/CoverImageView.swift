@@ -117,17 +117,20 @@ struct CoverImageView: View {
             }
 
             do {
-                let data = try await store.api.fetchCoverData(albumId: albumId)
-                if Task.isCancelled { return }
-                let ui = await Task.detached(priority: .utility) { () -> UIImage? in
-                    ImageSizingHelper.decode(data, maxPixelDimension: 480)
-                }.value
-                if let ui {
-                    CoverMemoryCache.shared.insert(ui, for: cacheKey)
-                    self.image = ui
-                } else {
-                    self.failed = true
+                for retry in [false, true] {
+                    let data = try await store.api.fetchCoverData(albumId: albumId, forceRefresh: retry)
+                    try Task.checkCancellation()
+                    let ui = await Task.detached(priority: .utility) {
+                        ImageSizingHelper.decode(data, maxPixelDimension: 480)
+                    }.value
+                    try Task.checkCancellation()
+                    if let ui {
+                        CoverMemoryCache.shared.insert(ui, for: cacheKey)
+                        self.image = ui
+                        return
+                    }
                 }
+                self.failed = true
             } catch {
                 if !Task.isCancelled {
                     self.failed = true

@@ -92,8 +92,8 @@ enum ImageDescrambler {
             return num > 0 ? nil : UIImage(cgImage: cgImage)
         }
 
-        let over = height % num
-        let baseMove = height / num
+        let bands = ReadingPolicy.bands(original: pixelH > 0 ? Int(pixelH) : height, scaled: height, count: num)
+        guard bands.count == num else { return nil }
 
         let hasAlpha: Bool
         switch cgImage.alphaInfo {
@@ -118,20 +118,12 @@ enum ImageDescrambler {
         context.interpolationQuality = .none
         context.setShouldAntialias(false)
 
-        for i in 0..<num {
-            var move = baseMove
-            let ySrc = height - (baseMove * (i + 1)) - over
-            var yDst = baseMove * i
-            if i == 0 {
-                move += over
-            } else {
-                yDst += over
-            }
-
-            let cropRect = CGRect(x: 0, y: ySrc, width: width, height: move)
-            guard let slice = cgImage.cropping(to: cropRect) else { continue }
-            let drawRect = CGRect(x: 0, y: height - yDst - move, width: width, height: move)
-            context.draw(slice, in: drawRect)
+        var destination = height
+        for band in bands {
+            destination -= band.count
+            let sourceRect = CGRect(x: 0, y: band.lowerBound, width: width, height: band.count)
+            guard let slice = cgImage.cropping(to: sourceRect) else { return nil }
+            context.draw(slice, in: CGRect(x: 0, y: destination, width: width, height: band.count))
         }
 
         guard let output = context.makeImage() else {

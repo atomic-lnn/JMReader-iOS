@@ -62,7 +62,7 @@ struct HomeView: View {
                     // 栞间风格顶部大标题 + 右上角毛玻璃「车号直达」胶囊
                     HStack(alignment: .center) {
                         Text("发现")
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.system(size: 32, weight: .medium))
                             .foregroundColor(AppTheme.text(scheme))
                         Spacer()
                         Button {
@@ -71,16 +71,16 @@ struct HomeView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "number")
-                                    .font(.system(size: 12, weight: .bold))
+                                    .font(.system(size: 12, weight: .medium))
                                 Text("车号直达")
-                                    .font(.system(size: 13, weight: .semibold))
+                                    .font(.system(size: 13, weight: .medium))
                             }
                             .foregroundColor(AppTheme.text(scheme))
                             .padding(.horizontal, 13)
                             .padding(.vertical, 8)
                             .liquidGlassPill(scheme)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -106,20 +106,15 @@ struct HomeView: View {
                                     .padding(.vertical, 8)
                                     .background {
                                         if active {
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
-                                                .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
+                                            Color.clear.glassPill(scheme)
                                         }
                                     }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
                     }
                     .padding(3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
-                    )
+                    .glassCard(scheme, cornerRadius: 16)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
 
@@ -216,19 +211,19 @@ struct HomeView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(section.title)
-                                    .font(.system(size: 18, weight: .bold))
+                                    .font(.system(size: 18, weight: .medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                 Spacer()
                                 NavigationLink(value: HomeRoute.promote(section)) {
                                     HStack(spacing: 3) {
                                         Text("查看更多")
                                         Image(systemName: "chevron.right")
-                                            .font(.caption2.weight(.bold))
+                                            .font(.caption2.weight(.medium))
                                     }
-                                    .font(.caption.weight(.semibold))
+                                    .font(.caption.weight(.medium))
                                     .foregroundColor(AppTheme.textDim(scheme))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                             .padding(.horizontal, 18)
 
@@ -243,7 +238,7 @@ struct HomeView: View {
                                             )
                                             .frame(width: 132)
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(GlassPressStyle())
                                     }
                                 }
                                 .padding(.horizontal, 18)
@@ -282,7 +277,7 @@ struct HomeView: View {
                                 subtitle: album.author.isEmpty ? "JM\(album.id)" : album.author
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
@@ -297,13 +292,13 @@ struct HomeView: View {
                                 Task { await loadLatest(reset: false) }
                             } label: {
                                 Text("加载下一页（第 \(latestPage + 1) 页）")
-                                    .font(.caption.weight(.semibold))
+                                    .font(.caption.weight(.medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 9)
                                     .liquidGlassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         } else {
                             Text("已显示全部 \(latestItems.count) 部作品")
                                 .font(.caption)
@@ -339,21 +334,13 @@ struct HomeView: View {
                         }
                     } label: {
                         Text(item.title)
-                            .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                            .font(.system(size: 12.5, weight: active ? .medium : .regular))
                             .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.textDim(scheme))
                             .padding(.horizontal, 13)
                             .padding(.vertical, 6.5)
-                            .background {
-                                if active {
-                                    Capsule()
-                                        .fill(AppTheme.accent(scheme))
-                                } else {
-                                    Capsule()
-                                        .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                                }
-                            }
+                            .glassChoice(scheme, selected: active)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressStyle())
                 }
             }
             .padding(.horizontal, 18)
@@ -386,7 +373,7 @@ struct HomeView: View {
                                 badge: String(format: "%02d", idx + 1)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
@@ -401,13 +388,13 @@ struct HomeView: View {
                                 Task { await load(reset: false) }
                             } label: {
                                 Text("加载下一页（第 \(page + 1) 页）")
-                                    .font(.caption.weight(.semibold))
+                                    .font(.caption.weight(.medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                     .padding(.horizontal, 20)
                                     .padding(.vertical, 9)
                                     .liquidGlassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         } else {
                             Text("共 \(items.count) 部作品")
                                 .font(.caption)
@@ -439,13 +426,13 @@ struct HomeView: View {
                 .padding(.horizontal, 28)
             Button(action: onRetry) {
                 Text("重试")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.medium))
                     .foregroundColor(AppTheme.accentForeground(scheme))
                     .padding(.horizontal, 26)
                     .padding(.vertical, 10)
-                    .background(Capsule().fill(AppTheme.accent(scheme)))
+                    .glassChoice(scheme, selected: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlassPressStyle())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -609,7 +596,7 @@ private struct PromoteSectionDetailView: View {
                                 subtitle: album.author.isEmpty ? "JM\(album.id)" : album.author
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
@@ -625,7 +612,7 @@ private struct PromoteSectionDetailView: View {
                         Button("重试") {
                             Task { await load(reset: true) }
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(.caption.weight(.medium))
                     }
                     .padding(.vertical, 32)
                 } else if items.count < total || (items.count > 0 && items.count % 20 == 0) {
@@ -633,13 +620,13 @@ private struct PromoteSectionDetailView: View {
                         Task { await load(reset: false) }
                     } label: {
                         Text("加载下一页（第 \(page + 1) 页）")
-                            .font(.caption.weight(.semibold))
+                            .font(.caption.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
                             .padding(.horizontal, 20)
                             .padding(.vertical, 9)
                             .liquidGlassPill(scheme)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressStyle())
                     .padding(.top, 18)
                 }
                 Color.clear.frame(height: 32)
@@ -658,17 +645,17 @@ private struct PromoteSectionDetailView: View {
                         dismiss()
                     } label: {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 16, weight: .medium))
                             .foregroundColor(AppTheme.text(scheme))
                             .frame(width: 40, height: 40)
                             .liquidGlassCircle(scheme)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressStyle())
 
                     Spacer()
 
                     Text(section.title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.subheadline.weight(.medium))
                         .foregroundColor(AppTheme.text(scheme))
                         .lineLimit(1)
 

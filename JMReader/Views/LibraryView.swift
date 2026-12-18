@@ -89,7 +89,7 @@ struct LibraryView: View {
                     // 栞间风格书架大标题 + 右上角悬浮毛玻璃圆钮
                     HStack {
                         Text("书架")
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.system(size: 32, weight: .medium))
                             .foregroundColor(AppTheme.text(scheme))
                         Spacer()
                         Button {
@@ -99,12 +99,12 @@ struct LibraryView: View {
                             }
                         } label: {
                             Image(systemName: showingFilterBar ? "xmark" : "line.3.horizontal.decrease")
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 15, weight: .medium))
                                 .foregroundColor(AppTheme.text(scheme))
                                 .frame(width: 40, height: 40)
                                 .liquidGlassCircle(scheme)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -121,10 +121,7 @@ struct LibraryView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 9)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.055))
-                        )
+                        .glassCard(scheme, cornerRadius: 16)
                         .padding(.horizontal, 18)
                         .padding(.bottom, 8)
                     }
@@ -149,20 +146,15 @@ struct LibraryView: View {
                                     .padding(.horizontal, 2)
                                     .background {
                                         if active {
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(AppTheme.surface(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
-                                                .shadow(color: Color.black.opacity(scheme == .dark ? 0.30 : 0.05), radius: 4, y: 2)
+                                            Color.clear.glassPill(scheme)
                                         }
                                     }
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
                     }
                     .padding(3.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
-                    )
+                    .glassCard(scheme, cornerRadius: 16)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
 
@@ -321,12 +313,12 @@ struct LibraryView: View {
                             Task { await loadCloudFavorites(reset: true) }
                         } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .foregroundColor(AppTheme.text(scheme))
                                 .padding(7)
                                 .glassPill(scheme)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
@@ -369,7 +361,7 @@ struct LibraryView: View {
                                             .font(.caption)
                                             .foregroundColor(AppTheme.textDim(scheme))
                                         Text(recent.title.isEmpty ? "JM\(recent.id)" : recent.title)
-                                            .font(.system(size: 17, weight: .bold))
+                                            .font(.system(size: 17, weight: .medium))
                                             .foregroundColor(AppTheme.text(scheme))
                                             .lineLimit(2)
                                             .multilineTextAlignment(.leading)
@@ -379,25 +371,25 @@ struct LibraryView: View {
                                         Spacer(minLength: 4)
                                         HStack(spacing: 4) {
                                             Text("继续阅读")
-                                                .font(.subheadline.weight(.semibold))
+                                                .font(.subheadline.weight(.medium))
                                             Image(systemName: "arrow.right")
-                                                .font(.caption.weight(.bold))
+                                                .font(.caption.weight(.medium))
                                         }
                                         .foregroundColor(AppTheme.text(scheme))
                                     }
                                     Spacer(minLength: 0)
                                 }
                                 .padding(12)
-                                .paperCard(scheme, cornerRadius: 16)
+                                .glassCard(scheme, cornerRadius: 16)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
 
                         // 「我的藏书」区块
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text("我的藏书")
-                                    .font(.system(size: 20, weight: .bold))
+                                    .font(.system(size: 20, weight: .medium))
                                     .foregroundColor(AppTheme.text(scheme))
                                 Text("\(rows.count)")
                                     .font(.subheadline)
@@ -433,7 +425,7 @@ struct LibraryView: View {
                                                 progressRatio: ratio
                                             )
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(GlassPressStyle())
                                     }
                                 }
                             }
@@ -495,23 +487,23 @@ struct LibraryView: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
 
                                 Button {
                                     store.removeFavoriteAuthor(author.name)
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 } label: {
                                     Image(systemName: "star.fill")
-                                        .font(.system(size: 16, weight: .semibold))
+                                        .font(.system(size: 16, weight: .medium))
                                         .foregroundColor(AppTheme.starAccent(scheme))
                                         .frame(width: 36, height: 36)
                                         .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                                 .accessibilityLabel("取消收藏作者 \(author.name)")
                             }
                             .padding(10)
-                            .paperCard(scheme, cornerRadius: 14)
+                            .glassCard(scheme, cornerRadius: 14)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -546,12 +538,12 @@ struct LibraryView: View {
                             Task { await loadCloudWatchList(reset: true) }
                         } label: {
                             Image(systemName: "arrow.clockwise")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                                 .foregroundColor(AppTheme.text(scheme))
                                 .padding(7)
                                 .glassPill(scheme)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                     }
                 }
                 .padding(.horizontal, 18)
@@ -603,9 +595,9 @@ struct LibraryView: View {
                                     Spacer()
                                 }
                                 .padding(10)
-                                .paperCard(scheme, cornerRadius: 14)
+                                .glassCard(scheme, cornerRadius: 14)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                         }
                     }
                     .padding(.horizontal, 18)
@@ -648,7 +640,7 @@ struct LibraryView: View {
                                     localCoverURL: store.localCoverURL(for: album)
                                 )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                             .contextMenu {
                                 Button {
                                     Task {
@@ -656,7 +648,9 @@ struct LibraryView: View {
                                         isBusyOfflineTask = true
                                         let stats = await store.verifyAndRepairDownloadedAlbum(id: album.id)
                                         isBusyOfflineTask = false
-                                        if stats.broken == 0 {
+                                        if stats.unchecked > 0 {
+                                            libraryAlert = "已检查本地记录，补齐 \(stats.repaired) 页，仍缺 \(stats.failed) 页。另有 \(stats.unchecked) 章无法核对总页数，请联网后重试。"
+                                        } else if stats.broken == 0 {
                                             libraryAlert = "《\(album.title)》共 \(stats.total) 页，全部完好无缺。"
                                         } else {
                                             libraryAlert = "共检查 \(stats.total) 页，发现 \(stats.broken) 页损坏，已成功补下 \(stats.repaired) 页" +
@@ -720,7 +714,7 @@ struct LibraryView: View {
                 emptyView(icon: "tray", title: "当前没有下载任务", hint: "在作品详情页点击下载后可在这里查看实时进度")
             } else {
                 ScrollView {
-                    if store.activeDownloads.contains(where: { $0.status != .running }) {
+                    if store.activeDownloads.contains(where: { $0.status == .done || $0.status == .cancelled }) {
                         HStack {
                             Spacer()
                             Button("清除已完成") {
@@ -737,7 +731,7 @@ struct LibraryView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
                                     Text(job.title)
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.subheadline.weight(.medium))
                                         .foregroundColor(AppTheme.text(scheme))
                                         .lineLimit(1)
                                     Spacer()
@@ -759,22 +753,25 @@ struct LibraryView: View {
                                         .foregroundColor(AppTheme.textDim(scheme))
                                     Spacer()
                                     if job.status == .running {
-                                        Button("取消") {
-                                            store.cancelDownload(taskId: job.id)
+                                        Button("暂停") { store.pauseDownload(taskId: job.id) }
+                                    } else if job.status == .paused || job.status == .failed {
+                                        Button(job.status == .paused ? "继续" : "重试") {
+                                            store.resumeDownload(taskId: job.id)
                                         }
-                                        .font(.caption)
-                                        .foregroundColor(.red)
+                                    }
+                                    if job.status != .done && job.status != .cancelled {
+                                        Button("取消") { store.cancelDownload(taskId: job.id) }
                                     }
                                 }
 
                                 if !job.errorMessage.isEmpty {
                                     Text(job.errorMessage)
                                         .font(.caption2)
-                                        .foregroundColor(.red)
+                                        .foregroundColor(.primary)
                                 }
                             }
                             .padding(14)
-                            .paperCard(scheme, cornerRadius: 16)
+                            .glassCard(scheme, cornerRadius: 16)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -791,16 +788,18 @@ struct LibraryView: View {
         switch job.status {
         case .running:
             text = "下载中"; color = AppTheme.text(scheme)
+        case .paused:
+            text = "已暂停"; color = .secondary
         case .done:
             text = job.failedPages > 0 ? "缺 \(job.failedPages) 页" : "已完成"
-            color = job.failedPages > 0 ? .orange : .green
+            color = AppTheme.text(scheme)
         case .failed:
-            text = "失败"; color = .red
+            text = "失败"; color = .primary
         case .cancelled:
             text = "已取消"; color = .secondary
         }
         return Text(text)
-            .font(.caption.weight(.semibold))
+            .font(.caption.weight(.medium))
             .foregroundColor(color)
     }
 
@@ -827,15 +826,13 @@ struct LibraryView: View {
     private func sourceChip(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(active ? .semibold : .medium))
+                .font(.caption.weight(active ? .medium : .regular))
                 .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .background(
-                    Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme).opacity(scheme == .dark ? 0.92 : 0.94))
-                )
+                .glassChoice(scheme, selected: active)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle())
     }
 
     private var cloudFavoritesContent: some View {
@@ -859,13 +856,13 @@ struct LibraryView: View {
                             }
                         } label: {
                             Text(folder.name)
-                                .font(.caption.weight(active ? .semibold : .regular))
+                                .font(.caption.weight(active ? .medium : .regular))
                                 .foregroundColor(active ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
-                                .background(Capsule().fill(active ? AppTheme.accent(scheme) : AppTheme.card(scheme).opacity(scheme == .dark ? 0.92 : 0.94)))
+                                .glassChoice(scheme, selected: active)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(GlassPressStyle())
                         .contextMenu {
                             if folder.id != "0" {
                                 Button {
@@ -894,7 +891,7 @@ struct LibraryView: View {
                             .padding(.vertical, 6)
                             .glassPill(scheme)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressStyle())
                 }
                 .padding(.horizontal, 18)
             }
@@ -924,7 +921,7 @@ struct LibraryView: View {
                             .padding(.vertical, 5)
                             .glassPill(scheme)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPressStyle())
                 }
             }
             .padding(.horizontal, 18)
@@ -946,12 +943,12 @@ struct LibraryView: View {
                     Button("重试") {
                         Task { await loadCloudFavorites(reset: true) }
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundColor(AppTheme.accentForeground(scheme))
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
-                    .background(Capsule().fill(AppTheme.accent(scheme)))
-                    .buttonStyle(.plain)
+                    .glassChoice(scheme, selected: true)
+                    .buttonStyle(GlassPressStyle())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.bottom, 70)
@@ -970,7 +967,7 @@ struct LibraryView: View {
                                         progressRatio: nil
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                                 .contextMenu {
                                     Button {
                                         _ = store.mergeCloudFavoritesIntoLocal([item])
@@ -1013,7 +1010,7 @@ struct LibraryView: View {
                                 .padding(.vertical, 9)
                                 .glassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                             .disabled(cloudLoading)
                         }
                     }
@@ -1048,12 +1045,12 @@ struct LibraryView: View {
                     Button("重试") {
                         Task { await loadCloudWatchList(reset: true) }
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundColor(AppTheme.accentForeground(scheme))
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
-                    .background(Capsule().fill(AppTheme.accent(scheme)))
-                    .buttonStyle(.plain)
+                    .glassChoice(scheme, selected: true)
+                    .buttonStyle(GlassPressStyle())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.bottom, 70)
@@ -1072,7 +1069,7 @@ struct LibraryView: View {
                                         progressRatio: nil
                                     )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(GlassPressStyle())
                             }
                         }
 
@@ -1090,7 +1087,7 @@ struct LibraryView: View {
                                 .padding(.vertical, 9)
                                 .glassPill(scheme)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(GlassPressStyle())
                             .disabled(watchLoading)
                         }
                     }

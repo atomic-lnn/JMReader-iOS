@@ -44,11 +44,30 @@ final class LocalStore: ObservableObject {
 
         var initialSettings = AppSettings()
         if let raw = try? Data(contentsOf: stateFile),
-           let decoded = try? JSONDecoder().decode(PersistedState.self, from: raw) {
+           var decoded = try? JSONDecoder().decode(PersistedState.self, from: raw) {
+            let oldDownloads = decoded.downloads
+            for (id, album) in oldDownloads {
+                let chapters = album.chapters.map { $0.normalized() }
+                decoded.downloads[id]?.chapters = chapters
+                // 旧版离线进度对应压缩后的数组下标，将它迁移回原始页码。
+                if var progress = decoded.history[id], progress.isLocal, progress.page > 0,
+                   let index = album.chapters.firstIndex(where: { $0.id == progress.chapterId }),
+                   album.chapters[index].files.indices.contains(progress.page - 1) {
+                    let path = album.chapters[index].files[progress.page - 1]
+                    if let page = chapters[index].files.firstIndex(of: path) {
+                        progress.page = page + 1
+                        progress.count = chapters[index].files.count
+                        decoded.history[id] = progress
+                    }
+                }
+            }
             self.state = decoded
             initialSettings = decoded.settings
         }
         self.api = JMAPIClient(settings: initialSettings, cacheRoot: cacheRoot)
+        activeDownloads = state.pendingDownloads.map { taskId, plan in
+            Self.job(taskId, plan: plan, status: .paused)
+        }
         if let creds = KeychainStore.load(), !creds.avs.isEmpty {
             if state.userProfile == nil {
                 state.userProfile = JMUserProfile(
@@ -84,6 +103,7 @@ final class LocalStore: ObservableObject {
         }
         self.syncPublished()
         Task {
+            _ = await api.lowDataConnection()
             let domainsTask = Task { await refreshDynamicDomainsIfNeeded(force: false) }
             await trimCacheIfNeeded()
             _ = await domainsTask.value
@@ -229,6 +249,13 @@ final class LocalStore: ObservableObject {
         save()
         let updated = state.settings
         Task { await api.updateSettings(updated) }
+    }
+
+    func display(for id: String) -> BookDisplay? { state.bookDisplay[id] }
+
+    func setDisplay(_ display: BookDisplay?, for id: String) {
+        state.bookDisplay[id] = display
+        save()
     }
 
     // MARK: - Favorites
@@ -435,53 +462,63 @@ final class LocalStore: ObservableObject {
         return localFileURL(albumId: album.id, relativePath: firstFile)
     }
 
+    private static func job(_ id: String, plan: DownloadPlan, status: DownloadTaskState.Status) -> DownloadTaskState {
+        DownloadTaskState(id: id, albumId: plan.id, title: plan.title, status: status,
+                          chapterIndex: 0, chapterTotal: plan.chapters.count, donePages: 0,
+                          totalPages: 0, failedPages: 0, errorMessage: "")
+    }
+
     func clearFinishedDownloads() {
-        activeDownloads.removeAll { $0.status != .running }
+        activeDownloads.removeAll { state.pendingDownloads[$0.id] == nil }
     }
 
     func startDownload(album: AlbumDetail, selectedChapterIds: Set<String>? = nil) {
-        if activeDownloads.contains(where: { $0.albumId == album.id && $0.status == .running }) {
+        let selected = selectedChapterIds ?? []
+        let chapters = album.chapters.filter { selected.isEmpty || selected.contains($0.id) }
+        guard !chapters.isEmpty else { return }
+        if let old = state.pendingDownloads.first(where: { $0.value.id == album.id }) {
+            guard downloadTasks[old.key] == nil else { return }
+            let ids = Set((chapters + old.value.chapters).map(\.id))
+            state.pendingDownloads[old.key] = DownloadPlan(id: album.id, title: album.title,
+                chapters: album.chapters.filter { ids.contains($0.id) })
+            resumeDownload(taskId: old.key)
             return
         }
-        let chapters: [ChapterItem]
-        if let selected = selectedChapterIds, !selected.isEmpty {
-            chapters = album.chapters.filter { selected.contains($0.id) }
-        } else {
-            chapters = album.chapters
-        }
-        guard !chapters.isEmpty else { return }
-
         let taskId = UUID().uuidString
-        let jobState = DownloadTaskState(
-            id: taskId,
-            albumId: album.id,
-            title: album.title,
-            status: .running,
-            chapterIndex: 0,
-            chapterTotal: chapters.count,
-            donePages: 0,
-            totalPages: 0,
-            failedPages: 0,
-            errorMessage: ""
-        )
-        activeDownloads.insert(jobState, at: 0)
+        let plan = DownloadPlan(id: album.id, title: album.title, chapters: chapters)
+        state.pendingDownloads[taskId] = plan
+        activeDownloads.insert(Self.job(taskId, plan: plan, status: .paused), at: 0)
+        resumeDownload(taskId: taskId)
+    }
 
-        let task = Task { [weak self] in
+    func resumeDownload(taskId: String) {
+        guard let plan = state.pendingDownloads[taskId], downloadTasks[taskId] == nil else { return }
+        updateDownloadState(taskId) { $0 = Self.job(taskId, plan: plan, status: .running) }
+        flushSave()
+        downloadTasks[taskId] = Task { [weak self] in
             guard let self else { return }
-            await self.runDownload(taskId: taskId, album: album, chapters: chapters)
+            await self.runDownload(taskId: taskId, album: plan)
+            if !Task.isCancelled { self.downloadTasks.removeValue(forKey: taskId) }
         }
-        downloadTasks[taskId] = task
+    }
+
+    func pauseDownload(taskId: String) {
+        downloadTasks.removeValue(forKey: taskId)?.cancel()
+        updateDownloadState(taskId) { $0.status = .paused }
+        flushSave()
     }
 
     func cancelDownload(taskId: String) {
-        downloadTasks[taskId]?.cancel()
-        downloadTasks.removeValue(forKey: taskId)
-        if let idx = activeDownloads.firstIndex(where: { $0.id == taskId }) {
-            activeDownloads[idx].status = .cancelled
-        }
+        downloadTasks.removeValue(forKey: taskId)?.cancel()
+        state.pendingDownloads.removeValue(forKey: taskId)
+        updateDownloadState(taskId) { $0.status = .cancelled }
+        flushSave()
     }
 
     func deleteDownloadedAlbum(id: String) {
+        for job in activeDownloads.filter({ $0.albumId == id }) {
+            cancelDownload(taskId: job.id)
+        }
         let dir = downloadsRoot.appendingPathComponent(id, isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         state.downloads.removeValue(forKey: id)
@@ -489,172 +526,108 @@ final class LocalStore: ObservableObject {
         save()
     }
 
-    private func runDownload(taskId: String, album: AlbumDetail, chapters: [ChapterItem]) async {
-        let albumDir = downloadsRoot.appendingPathComponent(album.id, isDirectory: true)
-        try? FileManager.default.createDirectory(at: albumDir, withIntermediateDirectories: true)
-
-        let coverDest = albumDir.appendingPathComponent("cover.jpg")
-        if !FileManager.default.fileExists(atPath: coverDest.path),
-           let coverData = try? await api.fetchCoverData(albumId: album.id) {
-            try? coverData.write(to: coverDest, options: .atomic)
-        }
-
-        var existingChapters: [String: DownloadedChapter] = [:]
-        if let old = state.downloads[album.id] {
-            for ch in old.chapters {
-                existingChapters[ch.id] = ch
-            }
-        }
-
-        var totalPages = 0
-        var donePages = 0
-        var failedPages = 0
-        let apiClient = self.api
-
-        for (seq, ch) in chapters.enumerated() {
-            if Task.isCancelled { break }
-            updateDownloadState(taskId) {
-                $0.chapterIndex = seq + 1
+    private func runDownload(taskId: String, album: DownloadPlan) async {
+        let dir = downloadsRoot.appendingPathComponent(album.id, isDirectory: true)
+        let client = api
+        do {
+            try Task.checkCancellation()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let cover = dir.appendingPathComponent("cover.jpg")
+            if !FileManager.default.fileExists(atPath: cover.path),
+               let data = try? await client.fetchCoverData(albumId: album.id), !Task.isCancelled {
+                try? data.write(to: cover, options: .atomic)
             }
 
-            do {
-                let photo = try await api.chapter(photoId: ch.id)
-                totalPages += photo.imageNames.count
-                updateDownloadState(taskId) { $0.totalPages = totalPages }
-
-                let folderName = String(format: "%03d_%@", ch.index, ch.id)
-                let chDir = albumDir.appendingPathComponent(folderName, isDirectory: true)
-                try? FileManager.default.createDirectory(at: chDir, withIntermediateDirectories: true)
-
-                var fileSlots = Array<String?>(repeating: nil, count: photo.imageNames.count)
-                var pending: [(idx: Int, imgName: String, relPath: String, destURL: URL)] = []
-
-                for (pIdx, imgName) in photo.imageNames.enumerated() {
-                    let fileName = String(format: "%04d.jpg", pIdx + 1)
-                    let relPath = "\(folderName)/\(fileName)"
-                    let destURL = albumDir.appendingPathComponent(relPath)
-                    if OfflineExportHelper.isValidImageFile(at: destURL) {
-                        fileSlots[pIdx] = relPath
-                        donePages += 1
-                        updateDownloadState(taskId) { $0.donePages = donePages }
-                    } else {
-                        pending.append((pIdx, imgName, relPath, destURL))
-                    }
-                }
-
-                if !pending.isEmpty && !Task.isCancelled {
-                    var cursor = 0
-                    let maxConcurrent = 4
-                    await withTaskGroup(of: (Int, String?).self) { group in
-                        let initial = min(maxConcurrent, pending.count)
-                        for _ in 0..<initial {
-                            let item = pending[cursor]
-                            cursor += 1
-                            group.addTask {
-                                let saved = await Self.downloadOnePage(
-                                    api: apiClient,
-                                    photoId: photo.id,
-                                    imageName: item.imgName,
-                                    scrambleId: photo.scrambleId,
-                                    relPath: item.relPath,
-                                    destURL: item.destURL
-                                )
-                                return (item.idx, saved)
-                            }
-                        }
-
-                        for await (pIdx, savedRel) in group {
-                            if let savedRel {
-                                fileSlots[pIdx] = savedRel
-                            } else {
-                                failedPages += 1
-                            }
-                            donePages += 1
-                            updateDownloadState(taskId) {
-                                $0.donePages = donePages
-                                $0.failedPages = failedPages
-                            }
-                            if !Task.isCancelled && cursor < pending.count {
-                                let nextItem = pending[cursor]
-                                cursor += 1
-                                group.addTask {
-                                    let saved = await Self.downloadOnePage(
-                                        api: apiClient,
-                                        photoId: photo.id,
-                                        imageName: nextItem.imgName,
-                                        scrambleId: photo.scrambleId,
-                                        relPath: nextItem.relPath,
-                                        destURL: nextItem.destURL
-                                    )
-                                    return (nextItem.idx, saved)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                let savedFiles = fileSlots.compactMap { $0 }
-                if !savedFiles.isEmpty {
-                    existingChapters[ch.id] = DownloadedChapter(
-                        id: ch.id,
-                        title: ch.title,
-                        index: ch.index,
-                        files: savedFiles
-                    )
-                    let sorted = existingChapters.values.sorted { $0.index < $1.index }
-                    state.downloads[album.id] = DownloadedAlbum(
-                        id: album.id,
-                        title: album.title,
-                        chapters: sorted,
-                        updatedAt: Date().timeIntervalSince1970
-                    )
-                    syncPublished()
-                    save()
-                }
-            } catch {
+            for (seq, ch) in album.chapters.enumerated() {
+                try Task.checkCancellation()
+                updateDownloadState(taskId) { $0.chapterIndex = seq + 1 }
+                let photo = try await client.chapter(photoId: ch.id)
+                try Task.checkCancellation()
+                guard !photo.imageNames.isEmpty else { throw JMAPIError.missingData("章节没有可下载的页面") }
+                let folder = String(format: "%03d_%@", ch.index, ch.id)
+                try FileManager.default.createDirectory(at: dir.appendingPathComponent(folder), withIntermediateDirectories: true)
+                let paths = DownloadedChapter.paths(folder: folder, count: photo.imageNames.count)
+                let chapter = DownloadedChapter(id: ch.id, title: ch.title, index: ch.index,
+                                                files: paths, expectedCount: paths.count)
+                let missing = await Self.missingPages(paths, in: dir)
+                try Task.checkCancellation()
                 updateDownloadState(taskId) {
-                    $0.status = .failed
-                    $0.errorMessage = error.localizedDescription
+                    $0.totalPages += paths.count
+                    $0.donePages += paths.count - missing.count
                 }
-                downloadTasks.removeValue(forKey: taskId)
-                return
-            }
-        }
 
-        updateDownloadState(taskId) {
-            if $0.status == .running {
-                $0.status = Task.isCancelled ? .cancelled : .done
+                // 保存完整目录，暂停或退出后仍能按照原始页码恢复。
+                var record = state.downloads[album.id] ?? DownloadedAlbum(
+                    id: album.id, title: album.title, chapters: [], updatedAt: 0)
+                record.chapters.removeAll { $0.id == ch.id }
+                record.chapters.append(chapter)
+                record.chapters.sort { $0.index < $1.index }
+                record.updatedAt = Date().timeIntervalSince1970
+                state.downloads[album.id] = record
+                downloadedAlbums = state.downloads.values.sorted { $0.updatedAt > $1.updatedAt }
+                save()
+
+                await withTaskGroup(of: Bool.self) { group in
+                    var pending = missing.makeIterator()
+                    for _ in 0..<min(3, missing.count) {
+                        guard let index = pending.next() else { break }
+                        group.addTask {
+                            await Self.downloadOnePage(api: client, photo: photo, index: index,
+                                                       destURL: dir.appendingPathComponent(paths[index]))
+                        }
+                    }
+                    for await ok in group {
+                        guard !Task.isCancelled else { group.cancelAll(); break }
+                        updateDownloadState(taskId) {
+                            $0.donePages += 1
+                            if !ok { $0.failedPages += 1 }
+                        }
+                        if let index = pending.next() {
+                            group.addTask {
+                                await Self.downloadOnePage(api: client, photo: photo, index: index,
+                                                           destURL: dir.appendingPathComponent(paths[index]))
+                            }
+                        }
+                    }
+                }
             }
+            try Task.checkCancellation()
+            if activeDownloads.first(where: { $0.id == taskId })?.failedPages == 0 {
+                state.pendingDownloads.removeValue(forKey: taskId)
+                updateDownloadState(taskId) { $0.status = .done }
+            } else {
+                updateDownloadState(taskId) { $0.status = .failed; $0.errorMessage = "部分页面缺失，可重试补齐" }
+            }
+            flushSave()
+        } catch {
+            guard !Task.isCancelled else { return }
+            updateDownloadState(taskId) { $0.status = .failed; $0.errorMessage = error.localizedDescription }
         }
-        downloadTasks.removeValue(forKey: taskId)
     }
 
-    nonisolated private static func downloadOnePage(
-        api: JMAPIClient,
-        photoId: String,
-        imageName: String,
-        scrambleId: Int,
-        relPath: String,
-        destURL: URL
-    ) async -> String? {
+    nonisolated private static func missingPages(_ paths: [String], in dir: URL) async -> [Int] {
+        await Task.detached(priority: .utility) {
+            paths.indices.filter { !OfflineExportHelper.isValidImageFile(at: dir.appendingPathComponent(paths[$0])) }
+        }.value
+    }
+
+    nonisolated private static func downloadOnePage(api: JMAPIClient, photo: PhotoDetail, index: Int,
+                                                     destURL: URL, refresh: Bool = false) async -> Bool {
+        guard photo.imageNames.indices.contains(index) else { return false }
         for attempt in 0..<3 {
-            if Task.isCancelled { return nil }
-            if let data = try? await api.fetchPageData(
-                photoId: photoId,
-                imageName: imageName,
-                scrambleId: scrambleId
-            ), data.count >= 512 {
-                try? data.write(to: destURL, options: .atomic)
-                if OfflineExportHelper.isValidImageFile(at: destURL) {
-                    return relPath
-                }
-                try? FileManager.default.removeItem(at: destURL)
+            guard !Task.isCancelled else { return false }
+            do {
+                let data = try await api.fetchPageData(photoId: photo.id, imageName: photo.imageNames[index],
+                                                       scrambleId: photo.scrambleId, forceRefresh: refresh || attempt > 0)
+                try Task.checkCancellation()
+                try data.write(to: destURL, options: .atomic)
+                if OfflineExportHelper.isValidImageFile(at: destURL) { return true }
+            } catch {
+                if Task.isCancelled { return false }
             }
-            if attempt < 2 {
-                try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1)))
-            }
+            if attempt < 2 { try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1))) }
         }
-        return nil
+        return false
     }
 
     func downloadedAlbumSizeBytes(id: String) async -> Int64 {
@@ -676,57 +649,50 @@ final class LocalStore: ObservableObject {
         }.value
     }
 
-    func verifyAndRepairDownloadedAlbum(id: String) async -> (total: Int, broken: Int, repaired: Int, failed: Int) {
-        guard let album = state.downloads[id] else {
-            return (0, 0, 0, 0)
-        }
-        let albumDir = downloadsRoot.appendingPathComponent(id, isDirectory: true)
-        var total = 0
-        var broken = 0
-        var repaired = 0
-        var failed = 0
+    func repairPage(albumId: String, chapterId: String, index: Int) async -> Bool {
+        guard let chapter = state.downloads[albumId]?.chapters.first(where: { $0.id == chapterId }),
+              chapter.files.indices.contains(index),
+              let photo = try? await api.chapter(photoId: chapterId),
+              state.downloads[albumId] != nil, !Task.isCancelled else { return false }
+        let file = localFileURL(albumId: albumId, relativePath: chapter.files[index])
+        return await Self.downloadOnePage(api: api, photo: photo, index: index, destURL: file, refresh: true)
+    }
 
-        for ch in album.chapters {
-            var brokenIndices: [Int] = []
-            for (pIdx, rel) in ch.files.enumerated() {
-                total += 1
-                let fileURL = albumDir.appendingPathComponent(rel)
-                if !OfflineExportHelper.isValidImageFile(at: fileURL) {
-                    broken += 1
-                    brokenIndices.append(pIdx)
+    func verifyAndRepairDownloadedAlbum(id: String) async -> (total: Int, broken: Int, repaired: Int, failed: Int, unchecked: Int) {
+        guard let album = state.downloads[id] else { return (0, 0, 0, 0, 1) }
+        let dir = downloadsRoot.appendingPathComponent(id, isDirectory: true)
+        var total = 0, broken = 0, repaired = 0, unchecked = 0
+        for old in album.chapters {
+            var ch = old
+            var photo: PhotoDetail?
+            if old.expectedCount == nil {
+                photo = try? await api.chapter(photoId: old.id)
+                if let count = photo?.imageNames.count, count > 0 {
+                    ch = old.normalized(remoteCount: count)
+                    if let i = state.downloads[id]?.chapters.firstIndex(of: old) {
+                        state.downloads[id]?.chapters[i] = ch
+                        syncPublished()
+                        save()
+                    }
+                } else {
+                    unchecked += 1
                 }
             }
-            if !brokenIndices.isEmpty {
-                guard let photo = try? await api.chapter(photoId: ch.id) else {
-                    failed += brokenIndices.count
-                    continue
-                }
-                for pIdx in brokenIndices {
-                    guard pIdx < photo.imageNames.count else {
-                        failed += 1
-                        continue
-                    }
-                    let imgName = photo.imageNames[pIdx]
-                    let destURL = albumDir.appendingPathComponent(ch.files[pIdx])
-                    if let data = try? await api.fetchPageData(
-                        photoId: photo.id,
-                        imageName: imgName,
-                        scrambleId: photo.scrambleId,
-                        forceRefresh: true
-                    ) {
-                        try? data.write(to: destURL, options: .atomic)
-                        if OfflineExportHelper.isValidImageFile(at: destURL) {
-                            repaired += 1
-                        } else {
-                            failed += 1
-                        }
-                    } else {
-                        failed += 1
-                    }
+            let missing = await Self.missingPages(ch.files, in: dir)
+            total += ch.files.count
+            broken += missing.count
+            guard !missing.isEmpty else { continue }
+            if photo == nil { photo = try? await api.chapter(photoId: ch.id) }
+            guard let photo else { continue }
+            for index in missing {
+                guard state.downloads[id] != nil, !Task.isCancelled else { break }
+                if await Self.downloadOnePage(api: api, photo: photo, index: index,
+                                              destURL: dir.appendingPathComponent(ch.files[index]), refresh: true) {
+                    repaired += 1
                 }
             }
         }
-        return (total, broken, repaired, failed)
+        return (total, broken, repaired, broken - repaired, unchecked)
     }
 
     private func updateDownloadState(_ taskId: String, _ mutate: (inout DownloadTaskState) -> Void) {
