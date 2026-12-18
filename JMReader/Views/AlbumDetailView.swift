@@ -8,6 +8,7 @@ struct AlbumDetailView: View {
 
     let albumId: String
     let onTagSearch: (SearchRequest) -> Void
+    var onBack: (() -> Void)? = nil
 
     @State private var detail: AlbumDetail?
     @State private var isLoading = true
@@ -71,7 +72,9 @@ struct AlbumDetailView: View {
             } else if let detail {
                 detailScrollView(detail)
             }
-
+        }
+        .swipeBack { goBack() }
+        .overlay(alignment: .top) {
             // 顶部悬浮毛玻璃导航栏（参考栞间详情页：左圆角返回 + 中间标题 + 右侧操作圆钮 + 边缘模糊）
             VStack(spacing: 0) {
                 ZStack {
@@ -79,16 +82,7 @@ struct AlbumDetailView: View {
                         .ignoresSafeArea(edges: .top)
 
                     HStack {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundColor(AppTheme.text(scheme))
-                                .frame(width: 40, height: 40)
-                                .liquidGlassCircle(scheme)
-                        }
-                        .buttonStyle(GlassPressStyle())
+                        GlassBackButton(action: goBack)
 
                         Spacer()
 
@@ -181,9 +175,11 @@ struct AlbumDetailView: View {
                                     .foregroundColor(AppTheme.text(scheme))
                                     .frame(width: 40, height: 40)
                                     .liquidGlassCircle(scheme)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                         } else {
-                            Color.clear.frame(width: 40, height: 40)
+                            Color.clear.frame(width: 44, height: 44)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -191,9 +187,6 @@ struct AlbumDetailView: View {
                 }
                 Spacer()
             }
-        }
-        .swipeBack {
-            dismiss()
         }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $readerLaunch) { cfg in
@@ -211,6 +204,14 @@ struct AlbumDetailView: View {
         }
         .task(id: albumId) {
             await load()
+        }
+    }
+
+    private func goBack() {
+        if let onBack {
+            onBack()
+        } else {
+            dismiss()
         }
     }
 

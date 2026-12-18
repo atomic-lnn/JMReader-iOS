@@ -159,6 +159,10 @@ struct MainTabView: View {
     @State private var hideHomeDock = false
     @State private var hideSearchDock = false
     @State private var quickJumpAlbum: IdentifiableAlbumID?
+    #if DEBUG && targetEnvironment(simulator)
+    @State private var showReaderFixture = ProcessInfo.processInfo.arguments.contains("-testReaderToolbar")
+    @State private var showBackFixture = ProcessInfo.processInfo.arguments.contains("-testBackButton")
+    #endif
 
     private var hideFloatingDock: Bool {
         switch selectedTab {
@@ -289,12 +293,18 @@ struct MainTabView: View {
         }
         .tint(AppTheme.accent(scheme))
         .sheet(item: $quickJumpAlbum) { item in
-            QuickJumpAlbumSheet(albumId: item.id)
+            QuickJumpAlbumSheet(albumId: item.id) {
+                quickJumpAlbum = nil
+            }
                 .environmentObject(store)
         }
         #if DEBUG && targetEnvironment(simulator)
-        .fullScreenCover(isPresented: .constant(ProcessInfo.processInfo.arguments.contains("-testReaderToolbar"))) {
+        .fullScreenCover(isPresented: $showReaderFixture) {
             ReaderToolbarFixture()
+                .environmentObject(store)
+        }
+        .fullScreenCover(isPresented: $showBackFixture) {
+            BackButtonFixture()
                 .environmentObject(store)
         }
         #endif
@@ -375,25 +385,61 @@ private struct ReaderToolbarFixture: View {
 private struct QuickJumpAlbumSheet: View {
     @EnvironmentObject private var store: LocalStore
     let albumId: String
+    let onDismiss: () -> Void
     @State private var navPath: [SearchRoute] = []
 
     var body: some View {
         NavigationStack(path: $navPath) {
-            AlbumDetailView(albumId: albumId) { req in
-                navPath.append(.search(req))
-            }
+            AlbumDetailView(
+                albumId: albumId,
+                onTagSearch: { req in navPath.append(.search(req)) },
+                onBack: {
+                    if navPath.isEmpty {
+                        onDismiss()
+                    } else {
+                        navPath.removeLast()
+                    }
+                }
+            )
             .navigationDestination(for: SearchRoute.self) { route in
                 switch route {
                 case .album(let aid):
-                    AlbumDetailView(albumId: aid) { req in
-                        navPath.append(.search(req))
-                    }
+                    AlbumDetailView(
+                        albumId: aid,
+                        onTagSearch: { req in navPath.append(.search(req)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 case .search(let req):
-                    ScopedSearchView(request: req) { aid in
-                        navPath.append(.album(aid))
-                    }
+                    ScopedSearchView(
+                        request: req,
+                        onOpenAlbum: { aid in navPath.append(.album(aid)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 }
             }
         }
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+private struct BackButtonFixture: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            AppTheme.ambientBackground(scheme)
+            VStack {
+                HStack {
+                    GlassBackButton()
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                Spacer()
+            }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+#endif

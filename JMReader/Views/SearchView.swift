@@ -123,6 +123,8 @@ struct SearchView: View {
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
                                 .glassPill(scheme)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(GlassPressStyle())
                         }
@@ -168,13 +170,17 @@ struct SearchView: View {
             .navigationDestination(for: SearchRoute.self) { route in
                 switch route {
                 case .album(let aid):
-                    AlbumDetailView(albumId: aid) { req in
-                        navPath.append(.search(req))
-                    }
+                    AlbumDetailView(
+                        albumId: aid,
+                        onTagSearch: { req in navPath.append(.search(req)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 case .search(let req):
-                    ScopedSearchView(request: req) { aid in
-                        navPath.append(.album(aid))
-                    }
+                    ScopedSearchView(
+                        request: req,
+                        onOpenAlbum: { aid in navPath.append(.album(aid)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 }
             }
             .onAppear {
@@ -1306,6 +1312,7 @@ struct ScopedSearchView: View {
 
     let request: SearchRequest
     let onOpenAlbum: (String) -> Void
+    var onBack: (() -> Void)? = nil
 
     @State private var order: SearchOrder = .latest
     @State private var timeRange: SearchTimeRange = .all
@@ -1506,7 +1513,9 @@ struct ScopedSearchView: View {
                     }
                 }
             }
-
+        }
+        .swipeBack { goBack() }
+        .overlay(alignment: .top) {
             // 顶部悬浮毛玻璃导航栏
             VStack(spacing: 0) {
                 ZStack {
@@ -1514,16 +1523,7 @@ struct ScopedSearchView: View {
                         .ignoresSafeArea(edges: .top)
 
                     HStack(spacing: 10) {
-                        Button {
-                            dismiss()
-                        } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundColor(AppTheme.text(scheme))
-                                .frame(width: 40, height: 40)
-                                .liquidGlassCircle(scheme)
-                        }
-                        .buttonStyle(GlassPressStyle())
+                        GlassBackButton(action: goBack)
 
                         Spacer()
 
@@ -1549,11 +1549,13 @@ struct ScopedSearchView: View {
                                     .foregroundColor(isFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
                                     .frame(width: 40, height: 40)
                                     .liquidGlassCircle(scheme)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(GlassPressStyle())
                             .accessibilityLabel(isFav ? "取消收藏作者" : "收藏作者")
                         } else {
-                            Color.clear.frame(width: 40, height: 40)
+                            Color.clear.frame(width: 44, height: 44)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -1562,15 +1564,20 @@ struct ScopedSearchView: View {
                 Spacer()
             }
         }
-        .swipeBack {
-            dismiss()
-        }
         .toolbar(.hidden, for: .navigationBar)
         .task {
             guard !taskController.didInitialLoad else { return }
             taskController.didInitialLoad = true
             effectiveScope = request.scope
             startSearch(reset: true)
+        }
+    }
+
+    private func goBack() {
+        if let onBack {
+            onBack()
+        } else {
+            dismiss()
         }
     }
 

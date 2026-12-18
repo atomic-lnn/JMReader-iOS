@@ -81,6 +81,7 @@ struct HomeView: View {
                             .liquidGlassPill(scheme)
                         }
                         .buttonStyle(GlassPressStyle())
+                        .accessibilityIdentifier("home.directJump")
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -168,15 +169,19 @@ struct HomeView: View {
             .navigationDestination(for: HomeRoute.self) { route in
                 switch route {
                 case .album(let aid):
-                    AlbumDetailView(albumId: aid) { req in
-                        navPath.append(.search(req))
-                    }
+                    AlbumDetailView(
+                        albumId: aid,
+                        onTagSearch: { req in navPath.append(.search(req)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 case .promote(let section):
                     PromoteSectionDetailView(section: section)
                 case .search(let req):
-                    ScopedSearchView(request: req) { aid in
-                        navPath.append(.album(aid))
-                    }
+                    ScopedSearchView(
+                        request: req,
+                        onOpenAlbum: { aid in navPath.append(.album(aid)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 }
             }
             .onChange(of: navPath) { path in
@@ -634,23 +639,16 @@ private struct PromoteSectionDetailView: View {
             .refreshable {
                 await load(reset: true)
             }
-
+        }
+        .swipeBack { goBack() }
+        .overlay(alignment: .top) {
             // 顶部悬浮毛玻璃导航栏
             ZStack {
                 ScrollEdgeFade(edge: .top, height: 74)
                     .ignoresSafeArea(edges: .top)
 
                 HStack {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(AppTheme.text(scheme))
-                            .frame(width: 40, height: 40)
-                            .liquidGlassCircle(scheme)
-                    }
-                    .buttonStyle(GlassPressStyle())
+                    GlassBackButton(action: goBack)
 
                     Spacer()
 
@@ -661,14 +659,11 @@ private struct PromoteSectionDetailView: View {
 
                     Spacer()
 
-                    Color.clear.frame(width: 40, height: 40)
+                    Color.clear.frame(width: 44, height: 44)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
             }
-        }
-        .swipeBack {
-            dismiss()
         }
         .toolbar(.hidden, for: .navigationBar)
         .task {
@@ -676,6 +671,10 @@ private struct PromoteSectionDetailView: View {
             didInitialLoad = true
             await load(reset: true)
         }
+    }
+
+    private func goBack() {
+        dismiss()
     }
 
     private func load(reset: Bool) async {

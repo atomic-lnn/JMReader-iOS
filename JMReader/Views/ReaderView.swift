@@ -103,11 +103,7 @@ struct ReaderView: View {
     @State private var doublePageZoomed: Bool = false
 
     private var canSwipeBack: Bool {
-        switch readMode {
-        case .scroll: return scrollZoom <= 1.03
-        case .single: return zoomedPages.isEmpty
-        case .double: return !doublePageZoomed
-        }
+        readMode == .scroll && scrollZoom <= 1.03
     }
 
     var body: some View {
@@ -251,9 +247,7 @@ struct ReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             pageTasks.values.forEach { $0.cancel() }
             pageTasks.removeAll()
-            pendingProgressSave?.cancel()
-            pendingProgressSave = nil
-            saveCurrentProgress()
+            flushProgressSave()
             store.flushSave()
             Task { await store.trimCacheIfNeeded(protectedPhotoId: nil) }
         }
@@ -656,15 +650,20 @@ struct ReaderView: View {
                 }
                 .buttonStyle(GlassPressStyle())
             } else {
-                Button("返回详情") {
+                Button {
                     flushProgressSave()
                     dismiss()
+                } label: {
+                    Text("返回详情")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(AppTheme.text(scheme))
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 9)
+                        .glassPill(scheme)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .font(.subheadline.weight(.medium))
-                .foregroundColor(AppTheme.text(scheme))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 9)
-                .glassPill(scheme)
+                .buttonStyle(GlassPressStyle())
             }
         }
         .padding(22)
@@ -731,7 +730,7 @@ struct ReaderView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 2) {
             Button {
                 flushProgressSave()
                 dismiss()
@@ -739,8 +738,12 @@ struct ReaderView: View {
                 Image(systemName: "arrow.left")
                     .font(.system(size: 17, weight: .medium))
                     .foregroundColor(AppTheme.text(barScheme))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 54, height: 54)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(GlassPressStyle())
+            .accessibilityLabel("返回")
+            .accessibilityIdentifier("reader.back")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(config.title)
@@ -773,12 +776,12 @@ struct ReaderView: View {
                     Image(systemName: bookmarked ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundColor(bookmarked ? AppTheme.starAccent(barScheme) : AppTheme.text(barScheme))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 54, height: 54)
+                        .contentShape(Rectangle())
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 4)
         .glassCard(barScheme, cornerRadius: 22)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -970,6 +973,8 @@ struct ReaderView: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundColor(chapterIndex > 0 ? AppTheme.text(barScheme) : AppTheme.textDim(barScheme).opacity(0.4))
                         .frame(width: 28, height: 28)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(chapterIndex <= 0)
 
@@ -1011,6 +1016,8 @@ struct ReaderView: View {
                         .font(.subheadline.weight(.medium))
                         .foregroundColor(chapterIndex + 1 < config.chapters.count ? AppTheme.text(barScheme) : AppTheme.textDim(barScheme).opacity(0.4))
                         .frame(width: 28, height: 28)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(chapterIndex + 1 >= config.chapters.count)
             }

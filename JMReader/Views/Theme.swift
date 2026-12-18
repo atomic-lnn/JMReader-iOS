@@ -15,30 +15,26 @@ struct SwipeBackGesture: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .leading) {
-                Color.clear
-                    .frame(width: edgeWidth)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                            .onChanged { value in
-                                guard enabled, abs(value.translation.height) < abs(value.translation.width) * 0.65 else { return }
-                                isActive = true
-                                dragOffset = min(maximumDistance, max(0, value.translation.width))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24, coordinateSpace: .global)
+                    .onChanged { value in
+                        guard enabled, value.translation.width > 0,
+                              value.startLocation.x <= edgeWidth,
+                              abs(value.translation.height) < abs(value.translation.width) * 0.65 else { return }
+                        isActive = true
+                        dragOffset = min(maximumDistance, max(0, value.translation.width))
+                    }
+                    .onEnded { value in
+                        defer {
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                dragOffset = 0
                             }
-                            .onEnded { value in
-                                defer {
-                                    withAnimation(.easeOut(duration: 0.18)) {
-                                        dragOffset = 0
-                                    }
-                                    isActive = false
-                                }
-                                guard enabled, isActive, value.translation.width >= triggerDistance else { return }
-                                onBack()
-                            }
-                    )
-                    .allowsHitTesting(enabled)
-            }
+                            isActive = false
+                        }
+                        guard enabled, isActive, value.translation.width >= triggerDistance else { return }
+                        onBack()
+                    }
+            )
             .overlay(alignment: .leading) {
                 if enabled, isActive, dragOffset > 4 {
                     Image(systemName: "chevron.left")
@@ -209,6 +205,33 @@ private struct GlassSurface: View {
                              Color.white.opacity(scheme == .dark ? 0.06 : 0.20)],
                     startPoint: .topLeading, endPoint: .bottomTrailing))
             }
+    }
+}
+
+struct GlassBackButton: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        Button {
+            if let action {
+                action()
+            } else {
+                dismiss()
+            }
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(AppTheme.text(scheme))
+                .frame(width: 40, height: 40)
+                .liquidGlassCircle(scheme)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(GlassPressStyle())
+        .accessibilityLabel("返回")
+        .accessibilityIdentifier("navigation.back")
     }
 }
 

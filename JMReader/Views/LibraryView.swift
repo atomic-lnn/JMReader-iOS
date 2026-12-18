@@ -207,13 +207,17 @@ struct LibraryView: View {
             .navigationDestination(for: LibraryRoute.self) { route in
                 switch route {
                 case .album(let aid):
-                    AlbumDetailView(albumId: aid) { req in
-                        navPath.append(.search(req))
-                    }
+                    AlbumDetailView(
+                        albumId: aid,
+                        onTagSearch: { req in navPath.append(.search(req)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 case .search(let req):
-                    ScopedSearchView(request: req) { aid in
-                        navPath.append(.album(aid))
-                    }
+                    ScopedSearchView(
+                        request: req,
+                        onOpenAlbum: { aid in navPath.append(.album(aid)) },
+                        onBack: { if !navPath.isEmpty { navPath.removeLast() } }
+                    )
                 }
             }
             .fullScreenCover(item: $readerLaunch) { cfg in
@@ -496,7 +500,7 @@ struct LibraryView: View {
                                     Image(systemName: "star.fill")
                                         .font(.system(size: 16, weight: .medium))
                                         .foregroundColor(AppTheme.starAccent(scheme))
-                                        .frame(width: 36, height: 36)
+                                        .frame(width: 44, height: 44)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(GlassPressStyle())

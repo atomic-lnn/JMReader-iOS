@@ -2,6 +2,34 @@ import XCTest
 
 final class DockUITests: XCTestCase {
     @MainActor
+    private func checkBackButton(_ button: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        XCTAssertTrue(button.isHittable)
+        XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        XCTAssertFalse(button.waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    func testReaderBackButtonLeftEdge() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("-testReaderToolbar")
+        app.launch()
+        checkBackButton(app.buttons["reader.back"], in: app)
+    }
+
+    @MainActor
+    func testBackButtonLeftEdge() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("-testBackButton")
+        app.launch()
+        checkBackButton(app.buttons["navigation.back"], in: app)
+    }
+
+    @MainActor
     func testReaderToolbarTapAreasAndChapterSelection() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -13,6 +41,8 @@ final class DockUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
         settings.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["阅读模式"].waitForExistence(timeout: 5))
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.5)).tap()
+        XCTAssertFalse(app.staticTexts["阅读模式"].firstMatch.exists)
 
         let chapters = app.buttons["reader.chapters"]
         XCTAssertTrue(chapters.isHittable)
