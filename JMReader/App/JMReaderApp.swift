@@ -292,6 +292,12 @@ struct MainTabView: View {
             QuickJumpAlbumSheet(albumId: item.id)
                 .environmentObject(store)
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .fullScreenCover(isPresented: .constant(ProcessInfo.processInfo.arguments.contains("-testReaderToolbar"))) {
+            ReaderToolbarFixture()
+                .environmentObject(store)
+        }
+        #endif
     }
 
     private func dockTabButton(tab: AppTab, title: String, icon: String, activeIcon: String) -> some View {
@@ -330,6 +336,41 @@ struct MainTabView: View {
         selectedTab = .search
     }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+private struct ReaderToolbarFixture: View {
+    @EnvironmentObject private var store: LocalStore
+    @State private var config: ReaderLaunchConfig?
+
+    var body: some View {
+        if let config {
+            ReaderView(config: config)
+        } else {
+            ProgressView().task {
+                let albumID = "reader-toolbar-fixture"
+                let file = store.localFileURL(albumId: albumID, relativePath: "page.png")
+                let bounds = CGRect(x: 0, y: 0, width: 200, height: 400)
+                let data = UIGraphicsImageRenderer(bounds: bounds).pngData { context in
+                    UIColor.lightGray.setFill()
+                    context.fill(bounds)
+                }
+                do {
+                    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: file, options: .atomic)
+                } catch {
+                    assertionFailure(error.localizedDescription)
+                    return
+                }
+                let chapters = (1...2).map { index in
+                    DownloadedChapter(id: String(index), title: "测试第\(index)话", index: index, files: ["page.png"])
+                }
+                let album = DownloadedAlbum(id: albumID, title: "阅读工具栏", chapters: chapters, updatedAt: 0)
+                config = .offline(album, chapterIndex: 0, page: 1)
+            }
+        }
+    }
+}
+#endif
 
 private struct QuickJumpAlbumSheet: View {
     @EnvironmentObject private var store: LocalStore

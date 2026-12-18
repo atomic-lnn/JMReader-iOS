@@ -2,6 +2,29 @@ import XCTest
 
 final class DockUITests: XCTestCase {
     @MainActor
+    func testReaderToolbarTapAreasAndChapterSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("-testReaderToolbar")
+        app.launch()
+
+        let settings = app.buttons["reader.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
+        settings.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.5)).tap()
+        XCTAssertTrue(app.staticTexts["阅读模式"].waitForExistence(timeout: 5))
+
+        let chapters = app.buttons["reader.chapters"]
+        XCTAssertTrue(chapters.isHittable)
+        XCTAssertGreaterThanOrEqual(chapters.frame.height, 44)
+        chapters.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        let nextChapter = app.buttons["reader.chapter.1"]
+        XCTAssertTrue(nextChapter.waitForExistence(timeout: 5))
+        nextChapter.tap()
+        XCTAssertTrue(app.staticTexts["测试第2话"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testSwitchingTabsByTappingBesideTheirIcons() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -39,10 +39,10 @@ struct ReaderLaunchConfig: Identifiable {
     }
 }
 
-private struct PageFrames: PreferenceKey {
-    static var defaultValue: [Int: CGRect] = [:]
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+private struct VisiblePagePreference: PreferenceKey {
+    static let defaultValue = ReadingPolicy.Viewport()
+    static func reduce(value: inout ReadingPolicy.Viewport, nextValue: () -> ReadingPolicy.Viewport) {
+        value.merge(nextValue())
     }
 }
 
@@ -67,10 +67,8 @@ struct ReaderView: View {
     @State private var photoDetail: PhotoDetail?
     @State private var localFiles: [URL] = []
     @State private var loadedImages: [Int: UIImage] = [:]
-    @State private var pageAspectRatios: [Int: CGFloat] = [:]
     @State private var pagePixelSizes: [Int: CGSize] = [:]
     @State private var failedPages: Set<Int> = []
-    @State private var inFlightPages: Set<Int> = []
 
     @State private var readMode: ReaderMode = .scroll
     @State private var scaleMode: ImageScaleMode = .fitWidth
@@ -163,7 +161,12 @@ struct ReaderView: View {
                         }
                     }
             }
-
+        }
+        .swipeBack(enabled: canSwipeBack) {
+            flushProgressSave()
+            dismiss()
+        }
+        .overlay {
             if showBars {
                 VStack(spacing: 0) {
                     topBar
@@ -172,7 +175,7 @@ struct ReaderView: View {
                             .padding(.top, 10)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    Spacer()
+                    Spacer(minLength: 0)
                     if showDisplayPanel {
                         ScrollView {
                             displaySettingsPanel
@@ -221,10 +224,6 @@ struct ReaderView: View {
         .onChange(of: showChapterSheet) { _ in scheduleHide() }
         .onChange(of: isLoadingChapter) { _ in scheduleHide() }
         .onChange(of: voiceOver) { _ in scheduleHide() }
-        .swipeBack(enabled: canSwipeBack) {
-            flushProgressSave()
-            dismiss()
-        }
         .statusBarHidden(!showBars)
         .sheet(isPresented: $showChapterSheet) {
             chapterDrawerSheet
@@ -279,6 +278,7 @@ struct ReaderView: View {
             let containerW = max(1, geo.size.width)
             let pageW = containerW * CGFloat(min(100, max(60, widthPercent))) / 100.0
             let maxPan = max(0, (pageW * scrollZoom - containerW) * 0.5)
+            let viewportHeight = pendingScrollTarget == nil ? geo.size.height : 0
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
@@ -288,8 +288,10 @@ struct ReaderView: View {
                                 .id(pageNum)
                                 .background {
                                     GeometryReader { page in
-                                        Color.clear.preference(key: PageFrames.self,
-                                            value: [pageNum: page.frame(in: .named("readerViewport"))])
+                                        let frame = page.frame(in: .named("readerViewport"))
+                                        var viewport = ReadingPolicy.Viewport()
+                                        viewport.include(page: pageNum, frame: frame, height: viewportHeight)
+                                        return Color.clear.preference(key: VisiblePagePreference.self, value: viewport)
                                     }
                                 }
                         }
@@ -303,15 +305,11 @@ struct ReaderView: View {
                     .offset(x: scrollPanX)
                 }
                 .coordinateSpace(name: "readerViewport")
-                .onPreferenceChange(PageFrames.self) { frames in
-                    guard pendingScrollTarget == nil, totalPages > 0 else { return }
-                    let visible = frames.filter { $0.value.maxY > 0 && $0.value.minY < geo.size.height }
-                    guard let focus = ReadingPolicy.focus(visible, height: geo.size.height),
-                          focus <= totalPages else { return }
-                    let pages = Set(visible.keys)
-                    guard pages != visiblePages || currentPage != focus else { return }
-                    visiblePages = pages
-                    currentPage = focus
+                .onPreferenceChange(VisiblePagePreference.self) { viewport in
+                    guard pendingScrollTarget == nil, let focus = viewport.focus, focus <= totalPages,
+                          viewport.pages != visiblePages || currentPage != focus else { return }
+                    if visiblePages != viewport.pages { visiblePages = viewport.pages }
+                    if currentPage != focus { currentPage = focus }
                     loadWindow(around: focus)
                 }
                 .contentShape(Rectangle())
@@ -589,34 +587,32 @@ struct ReaderView: View {
         }
     }
 
-    @ViewBuilder
     private func scrollPageCell(_ pageNum: Int, pageWidth: CGFloat) -> some View {
-        let ratio = pageAspectRatios[pageNum] ?? 1.42
-        let exactHeight = max(120, pageWidth * ratio)
-
-        if let img = loadedImages[pageNum] {
-            let imgRatio = img.size.width > 0 ? (img.size.height / img.size.width) : ratio
-            Image(uiImage: img)
-                .resizable()
-                .interpolation(.medium)
-                .aspectRatio(contentMode: .fit)
-                .frame(width: pageWidth, height: max(40, pageWidth * imgRatio))
-        } else if failedPages.contains(pageNum) {
-            retryPlaceholder(pageNum)
-                .frame(width: pageWidth, height: min(exactHeight, 440))
-                .background(AppTheme.card(scheme))
-        } else {
-            ZStack {
+        let exactHeight = ReadingPolicy.scrollHeight(width: pageWidth, size: pagePixelSizes[pageNum])
+        let image = loadedImages[pageNum]
+        let failed = image == nil && failedPages.contains(pageNum)
+        return ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .interpolation(.medium)
+                    .aspectRatio(contentMode: .fit)
+            } else if failed {
+                AppTheme.card(scheme)
+                retryPlaceholder(pageNum)
+            } else {
                 AppTheme.card(scheme).opacity(0.5)
-                VStack(spacing: 8) {
-                    ProgressView().tint(AppTheme.textDim(scheme))
-                    Text("第 \(pageNum) 页")
-                        .font(.caption)
-                        .foregroundColor(AppTheme.textDim(scheme))
+                if exactHeight >= 80 {
+                    VStack(spacing: 8) {
+                        ProgressView().tint(AppTheme.textDim(scheme))
+                        Text("第 \(pageNum) 页")
+                            .font(.caption)
+                            .foregroundColor(AppTheme.textDim(scheme))
+                    }
                 }
             }
-            .frame(width: pageWidth, height: exactHeight)
         }
+        .frame(width: pageWidth, height: failed ? min(max(120, exactHeight), 440) : exactHeight)
     }
 
     private func retryPlaceholder(_ pageNum: Int) -> some View {
@@ -929,6 +925,7 @@ struct ReaderView: View {
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
                                         .glassChoice(barScheme, selected: active)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(GlassPressStyle())
                             }
@@ -955,12 +952,13 @@ struct ReaderView: View {
                 .padding(.vertical, 8)
                 .padding(.horizontal, 6)
                 .glassChoice(barScheme, selected: active)
+                .contentShape(Rectangle())
         }
         .buttonStyle(GlassPressStyle())
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 6) {
             // 第一行：‹  当前页  [———●——]  总页数  ›（还原栞间阅读器底栏）
             HStack(spacing: 10) {
                 Button {
@@ -1020,8 +1018,9 @@ struct ReaderView: View {
             Divider()
 
             // 第二行：⚙ 设置（画面适配）  |  ☰ 目录（快速切章）
-            HStack {
+            HStack(spacing: 0) {
                 Button {
+                    hideTask?.cancel()
                     withAnimation(.easeInOut(duration: 0.2)) {
                         showDisplayPanel.toggle()
                     }
@@ -1029,22 +1028,25 @@ struct ReaderView: View {
                     Label("设置", systemImage: "slider.horizontal.3")
                         .font(.subheadline.weight(showDisplayPanel ? .medium : .regular))
                         .foregroundColor(AppTheme.text(barScheme))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(GlassPressStyle())
+                .accessibilityIdentifier("reader.settings")
 
                 Button {
+                    hideTask?.cancel()
                     showDisplayPanel = false
                     showChapterSheet = true
                 } label: {
                     Label("目录", systemImage: "list.bullet")
                         .font(.subheadline)
                         .foregroundColor(AppTheme.text(barScheme))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(GlassPressStyle())
+                .accessibilityIdentifier("reader.chapters")
             }
         }
         .padding(.horizontal, 16)
@@ -1092,7 +1094,9 @@ struct ReaderView: View {
                                             .glassChoice(scheme, selected: true)
                                     }
                                 }
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityIdentifier("reader.chapter.\(idx)")
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear.glassCard(scheme).padding(.vertical, 2))
                         }
@@ -1184,7 +1188,7 @@ struct ReaderView: View {
               !showDisplayPanel, !showChapterSheet else { return }
         hideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
-            guard !Task.isCancelled, !voiceOver else { return }
+            guard !Task.isCancelled, !voiceOver, showBars, !showDisplayPanel, !showChapterSheet else { return }
             withAnimation(.easeOut(duration: 0.18)) { showBars = false }
         }
     }
@@ -1322,10 +1326,8 @@ struct ReaderView: View {
         photoDetail = nil
         localFiles = []
         loadedImages.removeAll()
-        pageAspectRatios.removeAll()
         pagePixelSizes.removeAll()
         failedPages.removeAll()
-        inFlightPages.removeAll()
         spreadCache.removeAll()
         stitchedCache.removeAll()
         dismissedSliceHint = false
@@ -1376,32 +1378,41 @@ struct ReaderView: View {
                                            double: readMode == .double, limited: localFiles.isEmpty && lowData)
         let visible = readMode == .scroll ? visiblePages : Set<Int>()
         let keep = Set(ordered).union(visible)
-        if let photo = photoDetail, inFlightPages.contains(center), photo.imageNames.indices.contains(center - 1) {
-            Task { await store.api.prioritizePage(photoId: photo.id, imageName: photo.imageNames[center - 1]) }
+        for key in pageTasks.keys.filter({ !keep.contains($0) }) {
+            pageTasks.removeValue(forKey: key)?.cancel()
         }
-        for p in ordered + visible.subtracting(ordered).sorted() where !failedPages.contains(p) {
-            loadPage(p, force: false)
-        }
-        for key in Array(loadedImages.keys) where !keep.contains(key) {
+        for key in loadedImages.keys.filter({ !keep.contains($0) }) {
             loadedImages.removeValue(forKey: key)
         }
-        for key in Array(pageTasks.keys) where !keep.contains(key) {
-            pageTasks[key]?.cancel()
-            pageTasks.removeValue(forKey: key)
-            inFlightPages.remove(key)
+        let priorityPages = visible.union([center])
+        if let photo = photoDetail {
+            for page in priorityPages where pageTasks[page] != nil && photo.imageNames.indices.contains(page - 1) {
+                Task { await store.api.prioritizePage(photoId: photo.id, imageName: photo.imageNames[page - 1]) }
+            }
+        }
+        loadPage(center)
+        for page in visible where page != center {
+            loadPage(page)
+        }
+        for page in ordered where !priorityPages.contains(page) {
+            loadPage(page)
         }
     }
 
-    private func loadPage(_ pageNum: Int, force: Bool, forceRefresh: Bool = false) {
+    private func isPageVisible(_ page: Int) -> Bool {
+        page == currentPage || (readMode == .scroll && visiblePages.contains(page)) ||
+            (readMode == .double && page == currentPage + 1)
+    }
+
+    private func loadPage(_ pageNum: Int, force: Bool = false, forceRefresh: Bool = false) {
         guard pageNum >= 1 && pageNum <= totalPages else { return }
-        if !force && (loadedImages[pageNum] != nil || inFlightPages.contains(pageNum)) {
+        if !force && (loadedImages[pageNum] != nil || pageTasks[pageNum] != nil || failedPages.contains(pageNum)) {
             return
         }
         if force {
             pageTasks[pageNum]?.cancel()
             pageTasks.removeValue(forKey: pageNum)
         }
-        inFlightPages.insert(pageNum)
         let gen = chapterGen
 
         if !localFiles.isEmpty {
@@ -1412,16 +1423,15 @@ struct ReaderView: View {
                     _ = await store.repairPage(albumId: config.albumId, chapterId: chapterId, index: pageNum - 1)
                     guard gen == chapterGen && !Task.isCancelled else { return }
                 }
-                let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-                    guard let data = try? Data(contentsOf: url) else { return nil }
+                let decoder = isPageVisible(pageNum) ? ImageDecoder.visiblePage : ImageDecoder.prefetch
+                let img = await decoder.decode {
+                    guard let data = try? Data(contentsOf: url), !Task.isCancelled else { return nil }
                     return ImageSizingHelper.decode(data, maxPixelDimension: 4096)
-                }.value
+                }
                 guard gen == chapterGen && !Task.isCancelled else { return }
                 pageTasks.removeValue(forKey: pageNum)
-                inFlightPages.remove(pageNum)
                 if let img {
-                    if img.size.width > 0 {
-                        pageAspectRatios[pageNum] = img.size.height / img.size.width
+                    if img.size.width > 0, pagePixelSizes[pageNum] != img.size {
                         pagePixelSizes[pageNum] = img.size
                     }
                     loadedImages[pageNum] = img
@@ -1434,30 +1444,25 @@ struct ReaderView: View {
         }
 
         guard let photo = photoDetail, pageNum - 1 < photo.imageNames.count else {
-            inFlightPages.remove(pageNum)
             return
         }
         let imgName = photo.imageNames[pageNum - 1]
         let pid = photo.id
         let sid = photo.scrambleId
 
-        let visible = pageNum == currentPage || visiblePages.contains(pageNum) ||
-            (readMode == .double && pageNum == currentPage + 1)
         pageTasks[pageNum] = Task {
             do {
-                if !visible { try await Task.sleep(nanoseconds: 75_000_000) }
+                if !isPageVisible(pageNum) { try await Task.sleep(nanoseconds: 75_000_000) }
                 let ui = try await store.api.fetchPageImage(
                     photoId: pid,
                     imageName: imgName,
                     scrambleId: sid,
-                    visible: visible,
+                    visible: isPageVisible(pageNum),
                     forceRefresh: forceRefresh
                 )
                 guard gen == chapterGen && !Task.isCancelled else { return }
                 pageTasks.removeValue(forKey: pageNum)
-                inFlightPages.remove(pageNum)
-                if ui.size.width > 0 {
-                    pageAspectRatios[pageNum] = ui.size.height / ui.size.width
+                if ui.size.width > 0, pagePixelSizes[pageNum] != ui.size {
                     pagePixelSizes[pageNum] = ui.size
                 }
                 loadedImages[pageNum] = ui
@@ -1465,7 +1470,6 @@ struct ReaderView: View {
             } catch {
                 guard gen == chapterGen && !Task.isCancelled else { return }
                 pageTasks.removeValue(forKey: pageNum)
-                inFlightPages.remove(pageNum)
                 failedPages.insert(pageNum)
             }
         }

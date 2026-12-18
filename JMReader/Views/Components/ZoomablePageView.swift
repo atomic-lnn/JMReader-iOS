@@ -2,6 +2,17 @@ import ImageIO
 import SwiftUI
 import UIKit
 
+actor ImageDecoder {
+    static let visiblePage = ImageDecoder()
+    static let prefetch = ImageDecoder()
+    static let cover = ImageDecoder()
+
+    func decode(_ work: @Sendable () -> UIImage?) -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool(invoking: work)
+    }
+}
+
 enum ImageSizingHelper {
     /// 使用 ImageIO 高效解码并按最大边长约束（防止超长条漫突破 GPU 纹理上限导致黑屏，封面也可省内存）
     static func decode(_ data: Data, maxPixelDimension: CGFloat) -> UIImage? {

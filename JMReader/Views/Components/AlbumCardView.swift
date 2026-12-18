@@ -38,12 +38,11 @@ struct AlbumCardView: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(AppTheme.stroke(scheme), lineWidth: 0.6)
                     )
-                    .shadow(
-                        color: Color.black.opacity(scheme == .dark ? 0.38 : 0.10),
-                        radius: 8,
-                        x: 0,
-                        y: 4
-                    )
+                    .background {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(AppTheme.card(scheme))
+                            .shadow(color: Color.black.opacity(scheme == .dark ? 0.38 : 0.10), radius: 8, y: 4)
+                    }
 
                 if let badge, !badge.isEmpty {
                     Text(badge)

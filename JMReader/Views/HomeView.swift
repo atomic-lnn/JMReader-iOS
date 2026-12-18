@@ -228,7 +228,7 @@ struct HomeView: View {
                             .padding(.horizontal, 18)
 
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(alignment: .top, spacing: 12) {
+                                LazyHStack(alignment: .top, spacing: 12) {
                                     ForEach(section.items) { album in
                                         NavigationLink(value: HomeRoute.album(album.id)) {
                                             AlbumCardView(

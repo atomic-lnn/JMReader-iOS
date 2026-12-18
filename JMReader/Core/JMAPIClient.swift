@@ -2276,7 +2276,8 @@ actor JMAPIClient {
             forceRefresh: forceRefresh, priority: visible ? .visible : .prefetch
         )
         try Task.checkCancellation()
-        let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+        let decoder = visible ? ImageDecoder.visiblePage : ImageDecoder.prefetch
+        let decoded = await decoder.decode {
             ImageDescrambler.descrambleImage(
                 imageData: rawData,
                 photoId: photoId,
@@ -2284,9 +2285,9 @@ actor JMAPIClient {
                 filename: imageName,
                 maxPixelDimension: 4096
             )
-        }.value
+        }
+        try Task.checkCancellation()
         guard let decoded else {
-            try Task.checkCancellation()
             clearCachedPage(photoId: photoId, imageName: imageName)
             if !forceRefresh {
                 if let domain = preferredImageDomain { markImageDomainFailure(domain) }

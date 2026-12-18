@@ -31,9 +31,26 @@ struct ReaderChecks {
         }
         precondition(ReadingPolicy.window(center: 1, total: 50, preload: 8, double: false, limited: true) == [1, 2, 3])
         precondition(ReadingPolicy.window(center: 3, total: 3, preload: 8, double: true, limited: false) == [3, 2, 1])
-        let pages = [4: CGRect(x: 0, y: -400, width: 320, height: 500),
-                     5: CGRect(x: 0, y: 100, width: 320, height: 600)]
-        precondition(ReadingPolicy.focus(pages, height: 600) == 5)
+        func viewport(at boundary: CGFloat) -> ReadingPolicy.Viewport {
+            var top = ReadingPolicy.Viewport()
+            var bottom = ReadingPolicy.Viewport()
+            top.include(page: 4, frame: CGRect(x: 0, y: boundary - 500, width: 320, height: 500), height: 600)
+            bottom.include(page: 5, frame: CGRect(x: 0, y: boundary, width: 320, height: 600), height: 600)
+            bottom.merge(top)
+            return bottom
+        }
+        let visible = viewport(at: 100)
+        precondition(visible.focus == 5 && visible.pages == [4, 5])
+        precondition(viewport(at: 101) == visible)
+        precondition(viewport(at: 210).focus == 5 && viewport(at: 211).focus == 4)
+        precondition(viewport(at: 0).pages == [5] && viewport(at: 600).pages == [4])
+        var end = ReadingPolicy.Viewport()
+        precondition(end.focus == nil)
+        end.include(page: 8, frame: CGRect(x: 0, y: -100, width: 320, height: 150), height: 600)
+        precondition(end.focus == 8)
+        precondition(ReadingPolicy.scrollHeight(width: 320, size: CGSize(width: 640, height: 96)) == 48)
+        precondition(ReadingPolicy.scrollHeight(width: 320, size: CGSize(width: 640, height: 32)) == 40)
+        precondition(ReadingPolicy.scrollHeight(width: 320, size: .zero) == ReadingPolicy.scrollHeight(width: 320, size: nil))
         let bands = ReadingPolicy.bands(original: 5600, scaled: 4096, count: 14)
         precondition(bands.first?.lowerBound == 3803)
         precondition(bands.reversed().flatMap { Array($0) } == Array(0..<4096))

@@ -13,12 +13,31 @@ enum ReadingPolicy {
         return pages
     }
 
-    static func focus(_ frames: [Int: CGRect], height: CGFloat) -> Int? {
-        let line = height * 0.35
-        return frames.keys.sorted().first { page in
-            guard let frame = frames[page] else { return false }
-            return frame.maxY > line && frame.minY < height
-        } ?? frames.keys.max()
+    struct Viewport: Equatable {
+        private(set) var pages = Set<Int>()
+        private var firstBelowLine: Int?
+
+        var focus: Int? { firstBelowLine ?? pages.max() }
+
+        mutating func include(page: Int, frame: CGRect, height: CGFloat) {
+            guard height > 0, frame.maxY > 0, frame.minY < height else { return }
+            pages.insert(page)
+            if frame.maxY > height * 0.35 {
+                firstBelowLine = min(page, firstBelowLine ?? page)
+            }
+        }
+
+        mutating func merge(_ other: Viewport) {
+            pages.formUnion(other.pages)
+            if let candidate = other.firstBelowLine {
+                firstBelowLine = min(candidate, firstBelowLine ?? candidate)
+            }
+        }
+    }
+
+    static func scrollHeight(width: CGFloat, size: CGSize?) -> CGFloat {
+        guard let size, size.width > 0, size.height > 0 else { return max(120, width * 1.42) }
+        return max(40, width * (size.height / size.width))
     }
 
     // 按原图整数切片边界缩放，避免对缩略图再次取余造成条带错位。

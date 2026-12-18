@@ -103,10 +103,11 @@ struct CoverImageView: View {
             self.failed = false
 
             if let localURL = localFileURL {
-                let loaded = await Task.detached(priority: .utility) { () -> UIImage? in
-                    guard let data = try? Data(contentsOf: localURL) else { return nil }
+                let loaded = await ImageDecoder.cover.decode {
+                    guard let data = try? Data(contentsOf: localURL), !Task.isCancelled else { return nil }
                     return ImageSizingHelper.decode(data, maxPixelDimension: 480)
-                }.value
+                }
+                guard !Task.isCancelled else { return }
                 if let loaded {
                     CoverMemoryCache.shared.insert(loaded, for: cacheKey)
                     self.image = loaded
@@ -120,9 +121,9 @@ struct CoverImageView: View {
                 for retry in [false, true] {
                     let data = try await store.api.fetchCoverData(albumId: albumId, forceRefresh: retry)
                     try Task.checkCancellation()
-                    let ui = await Task.detached(priority: .utility) {
+                    let ui = await ImageDecoder.cover.decode {
                         ImageSizingHelper.decode(data, maxPixelDimension: 480)
-                    }.value
+                    }
                     try Task.checkCancellation()
                     if let ui {
                         CoverMemoryCache.shared.insert(ui, for: cacheKey)

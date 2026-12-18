@@ -219,9 +219,8 @@ struct AlbumDetailView: View {
         let progress = store.progress(for: detail.id)
         let isFav = store.isFavorite(detail.id)
         let baseChapters = descendingOrder ? Array(detail.chapters.reversed()) : detail.chapters
-        let filteredChapters = baseChapters.filter { ch in
-            let needle = chapterFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-            if needle.isEmpty { return true }
+        let needle = chapterFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filteredChapters = needle.isEmpty ? baseChapters : baseChapters.filter { ch in
             return ChineseTextHelper.matches(ch.title, query: needle) || "\(ch.index)".contains(needle)
         }
 
@@ -515,8 +514,8 @@ struct AlbumDetailView: View {
                             }
 
                             // 栞间式整洁白卡目录列表
-                            VStack(spacing: 0) {
-                                ForEach(Array(filteredChapters.enumerated()), id: \.element.id) { rowOffset, ch in
+                            LazyVStack(spacing: 0) {
+                                ForEach(filteredChapters) { ch in
                                     let isCurrent = progress?.chapterIndex == ch.index
                                     let isRead = (progress?.chapterIndex ?? 0) > ch.index
                                     let checked = selectedChapterIds.contains(ch.id)
@@ -573,12 +572,14 @@ struct AlbumDetailView: View {
                                         )
                                     }
                                     .buttonStyle(GlassPressStyle())
-                                    .id("ch-\(ch.index)")
-
-                                    if rowOffset < filteredChapters.count - 1 && !isCurrent {
-                                        Divider()
-                                            .padding(.leading, 52)
+                                    .overlay(alignment: .bottom) {
+                                        if ch.id != filteredChapters.last?.id && !isCurrent {
+                                            Divider()
+                                                .padding(.leading, 52)
+                                                .allowsHitTesting(false)
+                                        }
                                     }
+                                    .id("ch-\(ch.index)")
                                 }
                             }
                             .padding(6)
