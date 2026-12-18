@@ -337,6 +337,34 @@ struct AlbumDetail: Identifiable, Hashable {
     let views: String
     let likes: String
     let chapters: [ChapterItem]
+    var works: [String] = []
+    var actors: [String] = []
+    var relatedAlbums: [AlbumSummary] = []
+    var commentCount: Int = 0
+    var isFavorite: Bool = false
+    var isLiked: Bool = false
+}
+
+struct JMServerSetting: Equatable {
+    let appVersion: String
+    let imageHosts: [String]
+    let scrambleId: Int?
+}
+
+struct JMForumComment: Identifiable, Hashable {
+    let id: String
+    let username: String
+    let nickname: String
+    let avatar: String
+    let content: String
+    let addtime: String
+    let likes: Int
+}
+
+struct JMForumPage {
+    let items: [JMForumComment]
+    let total: Int
+    let page: Int
 }
 
 struct PhotoDetail: Hashable {
@@ -581,6 +609,7 @@ struct PersistedState: Codable {
     var pendingDownloads: [String: DownloadPlan] = [:]
     var bookmarks: [BookmarkItem] = []
     var cachedAPIDomains: [String] = []
+    var cachedImageDomains: [String] = []
     var domainsUpdatedAt: Double = 0
     var userProfile: JMUserProfile? = nil
 
@@ -598,6 +627,7 @@ struct PersistedState: Codable {
         downloads = try c.decodeIfPresent([String: DownloadedAlbum].self, forKey: .downloads) ?? [:]
         bookmarks = try c.decodeIfPresent([BookmarkItem].self, forKey: .bookmarks) ?? []
         cachedAPIDomains = try c.decodeIfPresent([String].self, forKey: .cachedAPIDomains) ?? []
+        cachedImageDomains = try c.decodeIfPresent([String].self, forKey: .cachedImageDomains) ?? []
         domainsUpdatedAt = try c.decodeIfPresent(Double.self, forKey: .domainsUpdatedAt) ?? 0
         userProfile = try c.decodeIfPresent(JMUserProfile.self, forKey: .userProfile)
     }

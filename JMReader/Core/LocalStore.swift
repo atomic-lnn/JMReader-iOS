@@ -64,11 +64,22 @@ final class LocalStore: ObservableObject {
             self.state = decoded
             initialSettings = decoded.settings
         }
-        self.api = JMAPIClient(settings: initialSettings, cacheRoot: cacheRoot)
+        let creds = KeychainStore.load()
+        let initialAVS = (creds?.avs.isEmpty == false) ? creds?.avs : nil
+        let initialJWT = (creds?.jwtToken?.isEmpty == false) ? creds?.jwtToken : nil
+        // 同步注入初始登录凭证与缓存域名，消除冷启动首个请求抢在 setAuth/setDynamicDomains 前发出的竞态
+        self.api = JMAPIClient(
+            settings: initialSettings,
+            cacheRoot: cacheRoot,
+            initialAuthAVS: initialAVS,
+            initialAuthJWT: initialJWT,
+            initialDynamicDomains: state.cachedAPIDomains,
+            initialDynamicImageDomains: state.cachedImageDomains
+        )
         activeDownloads = state.pendingDownloads.map { taskId, plan in
             Self.job(taskId, plan: plan, status: .paused)
         }
-        if let creds = KeychainStore.load(), !creds.avs.isEmpty {
+        if let initialAVS, !initialAVS.isEmpty {
             if state.userProfile == nil {
                 state.userProfile = JMUserProfile(
                     uid: "",
@@ -85,18 +96,11 @@ final class LocalStore: ObservableObject {
                     albumFavorites: 0,
                     albumFavoritesMax: 0,
                     loggedInAt: Date().timeIntervalSince1970,
-                    isAVSOnly: creds.jwtToken == nil
+                    isAVSOnly: initialJWT == nil
                 )
             }
-            let avs = creds.avs
-            let jwt = creds.jwtToken
-            Task { await api.setAuth(avs: avs, jwtToken: jwt) }
         } else if state.userProfile != nil {
             state.userProfile = nil
-        }
-        if !state.cachedAPIDomains.isEmpty {
-            let cached = state.cachedAPIDomains
-            Task { await api.setDynamicDomains(cached) }
         }
         if state.domainsUpdatedAt > 0 {
             self.lastDomainRefreshDate = Date(timeIntervalSince1970: state.domainsUpdatedAt)
@@ -107,9 +111,10 @@ final class LocalStore: ObservableObject {
             let domainsTask = Task { await refreshDynamicDomainsIfNeeded(force: false) }
             await trimCacheIfNeeded()
             _ = await domainsTask.value
+            await syncServerSettingIfNeeded(force: false)
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             if startupImageProbeTask == nil,
-               await api.currentPreferredImageDomain() == nil {
+               !(await api.hasSavedPreferredImageDomain()) {
                 startupImageProbeTask = Task { [api] in
                     _ = await api.probeImageDomains()
                 }
@@ -440,7 +445,16 @@ final class LocalStore: ObservableObject {
         state.domainsUpdatedAt = Date().timeIntervalSince1970
         lastDomainRefreshDate = Date(timeIntervalSince1970: state.domainsUpdatedAt)
         save()
+        await syncServerSettingIfNeeded(force: force)
         return domains
+    }
+
+    func syncServerSettingIfNeeded(force: Bool = false) async {
+        guard let setting = try? await api.syncServerSetting(forceRefresh: force) else { return }
+        if !setting.imageHosts.isEmpty && setting.imageHosts != state.cachedImageDomains {
+            state.cachedImageDomains = setting.imageHosts
+            save()
+        }
     }
 
     // MARK: - Offline Downloads

@@ -90,13 +90,16 @@ actor JMAPIClient {
 
     private var settings: AppSettings
     private let session: URLSession
+    private var activeAppVersion: String = JMCrypto.defaultAppVersion
     private var dynamicAPIDomains: [String] = []
+    private var dynamicImageDomains: [String] = []
     private var preferredAPIDomain: String?
     private var preferredImageDomain: String?
     private var failedAPIDomains: [String: Date] = [:]
     private var failedImageDomains: [String: Date] = [:]
     private var authAVS: String?
     private var authJWT: String?
+    private var serverSettingCache: CacheBox<JMServerSetting>?
     private var scrambleCache: [String: Int] = [:]
     private var serverScrambleId: Int?
     private var serverScrambleIdFetchedAt: Date = .distantPast
@@ -111,11 +114,30 @@ actor JMAPIClient {
     private let coverCacheDir: URL
     private let pageCacheDir: URL
 
-    init(settings: AppSettings, cacheRoot: URL) {
+    init(
+        settings: AppSettings,
+        cacheRoot: URL,
+        initialAuthAVS: String? = nil,
+        initialAuthJWT: String? = nil,
+        initialDynamicDomains: [String] = [],
+        initialDynamicImageDomains: [String] = []
+    ) {
         self.settings = settings
         self.session = Self.makeSession()
         self.coverCacheDir = cacheRoot.appendingPathComponent("covers", isDirectory: true)
         self.pageCacheDir = cacheRoot.appendingPathComponent("pages", isDirectory: true)
+        let cleanAVS = initialAuthAVS?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanJWT = initialAuthJWT?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.authAVS = (cleanAVS?.isEmpty == false) ? cleanAVS : nil
+        self.authJWT = (cleanJWT?.isEmpty == false) ? cleanJWT : nil
+        var seenAPI = Set<String>()
+        self.dynamicAPIDomains = initialDynamicDomains
+            .map { Self.sanitizeDomain($0) }
+            .filter { !$0.isEmpty && seenAPI.insert($0).inserted }
+        var seenImg = Set<String>()
+        self.dynamicImageDomains = initialDynamicImageDomains
+            .map { Self.sanitizeDomain($0) }
+            .filter { !$0.isEmpty && seenImg.insert($0).inserted }
         let defaults = UserDefaults.standard
         let savedAPI = defaults.string(forKey: Self.preferredAPIKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let savedImage = defaults.string(forKey: Self.preferredImageKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,14 +167,23 @@ actor JMAPIClient {
 
     func setDynamicDomains(_ domains: [String]) {
         var seen = Set<String>()
-        self.dynamicAPIDomains = domains.map { cleanDomain($0) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+        self.dynamicAPIDomains = domains.map { Self.sanitizeDomain($0) }.filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
-    private func cleanDomain(_ raw: String) -> String {
+    func setDynamicImageDomains(_ domains: [String]) {
+        var seen = Set<String>()
+        self.dynamicImageDomains = domains.map { Self.sanitizeDomain($0) }.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    private static func sanitizeDomain(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "https://", with: "")
             .replacingOccurrences(of: "http://", with: "")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    private func cleanDomain(_ raw: String) -> String {
+        Self.sanitizeDomain(raw)
     }
 
     private static func makeSession() -> URLSession {
@@ -262,7 +293,15 @@ actor JMAPIClient {
 
     private func imageDomains() -> [String] {
         let custom = splitDomains(settings.imageDomains)
-        var list = custom.isEmpty ? Self.defaultImageDomains : custom
+        var list: [String]
+        if !custom.isEmpty {
+            list = custom
+        } else if !dynamicImageDomains.isEmpty {
+            var seen = Set<String>()
+            list = (dynamicImageDomains + Self.defaultImageDomains).filter { seen.insert($0).inserted }
+        } else {
+            list = Self.defaultImageDomains
+        }
         if let preferred = preferredImageDomain, let idx = list.firstIndex(of: preferred), idx > 0 {
             list.remove(at: idx)
             list.insert(preferred, at: 0)
@@ -314,6 +353,59 @@ actor JMAPIClient {
 
     func currentPreferredImageDomain() -> String? {
         preferredImageDomain ?? imageDomains().first
+    }
+
+    func hasSavedPreferredImageDomain() -> Bool {
+        preferredImageDomain != nil
+    }
+
+    func currentAppVersion() -> String {
+        activeAppVersion
+    }
+
+    /// 调用禁漫官方 GET /setting，同步最新客户端版本号、动态图床域名（img_host）与全局 scramble_id
+    @discardableResult
+    func syncServerSetting(forceRefresh: Bool = false) async throws -> JMServerSetting {
+        if !forceRefresh, let box = serverSettingCache, box.isValid {
+            return box.value
+        }
+        let data = try await requestJSON(path: "/setting", includeAuth: false)
+        let rawVersion = Self.asString(data["jm3_version"], default: Self.asString(data["version"]))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !rawVersion.isEmpty, JMCrypto.isVersion(rawVersion, newerThan: activeAppVersion) {
+            activeAppVersion = rawVersion
+        }
+
+        var hosts: [String] = []
+        var seen = Set<String>()
+        func addHost(_ raw: String) {
+            let cleaned = Self.sanitizeDomain(raw)
+            if !cleaned.isEmpty, cleaned.contains("."), seen.insert(cleaned).inserted {
+                hosts.append(cleaned)
+            }
+        }
+        addHost(Self.asString(data["img_host"]))
+        for extra in Self.asStringArray(data["img_hosts"] ?? data["cdn_list"]) {
+            addHost(extra)
+        }
+        if !hosts.isEmpty {
+            setDynamicImageDomains(hosts)
+        }
+
+        let sid = Self.asInt(data["scramble_id"])
+        let parsedScrambleId: Int? = sid > 0 ? sid : nil
+        if let parsedScrambleId {
+            serverScrambleId = parsedScrambleId
+            serverScrambleIdFetchedAt = Date()
+        }
+
+        let setting = JMServerSetting(
+            appVersion: activeAppVersion,
+            imageHosts: hosts,
+            scrambleId: parsedScrambleId
+        )
+        serverSettingCache = CacheBox(value: setting, expiresAt: Date().addingTimeInterval(21600))
+        return setting
     }
 
     func selectAPIDomain(_ domain: String) {
@@ -414,6 +506,7 @@ actor JMAPIClient {
         let candidates = orderedAPIDomains()
         let urlSession = session
         let ua = Self.apiUserAgent
+        let appVer = activeAppVersion
 
         let results = await withTaskGroup(of: DomainProbeResult.self) { group in
             for domain in candidates {
@@ -433,18 +526,26 @@ actor JMAPIClient {
                         return DomainProbeResult(domain: domain, isImage: false, latencyMs: nil, reachable: false)
                     }
                     let ts = Int(Date().timeIntervalSince1970)
-                    let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts)
+                    let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts, appVersion: appVer)
                     var req = URLRequest(url: url)
                     req.timeoutInterval = 4.5
                     req.setValue(ua, forHTTPHeaderField: "user-agent")
                     req.setValue(token, forHTTPHeaderField: "token")
                     req.setValue(tokenparam, forHTTPHeaderField: "tokenparam")
                     do {
-                        let (_, resp) = try await urlSession.data(for: req)
+                        let (data, resp) = try await urlSession.data(for: req)
                         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                         let ms = Int(Date().timeIntervalSince(start) * 1000)
-                        let ok = (200...299).contains(code)
-                        return DomainProbeResult(domain: domain, isImage: false, latencyMs: ok ? ms : nil, reachable: ok)
+                        // 校验返回体为合法 JM 协议 JSON，防止 DNS 污染/WAF 200 HTML 误判为最快节点
+                        let validJM: Bool = {
+                            guard (200...299).contains(code),
+                                  let root = JMCrypto.extractJSONObject(from: data),
+                                  Self.asInt(root["code"]) == 200,
+                                  let encoded = root["data"] as? String,
+                                  !encoded.isEmpty else { return false }
+                            return (try? JMCrypto.decryptResponseData(encoded, timestamp: ts)) != nil
+                        }()
+                        return DomainProbeResult(domain: domain, isImage: false, latencyMs: validJM ? ms : nil, reachable: validJM)
                     } catch {
                         return DomainProbeResult(domain: domain, isImage: false, latencyMs: nil, reachable: false)
                     }
@@ -583,11 +684,13 @@ actor JMAPIClient {
         retryDomains: Bool = true,
         secret: String = JMCrypto.tokenSecret
     ) async throws -> ([String: Any], HTTPURLResponse) {
-        let domains = Array((retryDomains ? orderedAPIDomains() : Array(apiDomains().prefix(1))).prefix(6))
+        // 非幂等写操作虽不自动多节点并发重试，但仍应优先避开已冷却的故障节点
+        let domains = Array(orderedAPIDomains().prefix(retryDomains ? 6 : 1))
         guard let firstDomain = domains.first else {
             throw JMAPIError.allDomainsFailed("无可用域名")
         }
 
+        let appVer = activeAppVersion
         if !retryDomains || domains.count == 1 {
             do {
                 let (plainData, http) = try await Self.performAPIRequest(
@@ -598,6 +701,7 @@ actor JMAPIClient {
                     formBody: formBody,
                     includeAuth: includeAuth,
                     secret: secret,
+                    appVersion: appVer,
                     session: session,
                     authAVS: authAVS,
                     authJWT: authJWT,
@@ -659,6 +763,7 @@ actor JMAPIClient {
                             formBody: formBody,
                             includeAuth: includeAuth,
                             secret: secret,
+                            appVersion: appVer,
                             session: urlSession,
                             authAVS: currentAVS,
                             authJWT: currentJWT,
@@ -774,13 +879,14 @@ actor JMAPIClient {
         formBody: [String: String]?,
         includeAuth: Bool,
         secret: String,
+        appVersion: String,
         session: URLSession,
         authAVS: String?,
         authJWT: String?,
         timeout: TimeInterval
     ) async throws -> (Data, HTTPURLResponse) {
         let ts = Int(Date().timeIntervalSince1970)
-        let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts, secret: secret)
+        let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts, appVersion: appVersion, secret: secret)
         guard let url = buildURL(domain: domain, path: path, query: query) else {
             throw JMAPIError.invalidURL
         }
@@ -812,7 +918,7 @@ actor JMAPIClient {
         }
         guard (200...299).contains(http.statusCode) else {
             let serverErrMsg: String = {
-                guard let errRoot = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
+                guard let errRoot = JMCrypto.extractJSONObject(from: data) else { return "" }
                 return asString(errRoot["errorMsg"]).trimmingCharacters(in: .whitespacesAndNewlines)
             }()
             if http.statusCode == 401 {
@@ -827,7 +933,7 @@ actor JMAPIClient {
             throw JMAPIError.badHTTPStatus(http.statusCode)
         }
 
-        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let root = JMCrypto.extractJSONObject(from: data) else {
             throw JMAPIError.missingData("接口返回的不是合法 JSON")
         }
 
@@ -841,6 +947,10 @@ actor JMAPIClient {
         }
 
         guard let encoded = root["data"] as? String, !encoded.isEmpty else {
+            let errMsg = asString(root["errorMsg"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !errMsg.isEmpty {
+                throw JMAPIError.apiBusinessError(code, errMsg)
+            }
             throw JMAPIError.missingData("接口未返回有效 data 字段")
         }
 
@@ -1025,7 +1135,16 @@ actor JMAPIClient {
         if !status.isEmpty && status != "ok" && status != "success" {
             throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "云端收藏操作失败" : msg)
         }
-        let added = (typeStr == "add") || (typeStr.isEmpty && !msg.contains("移除"))
+        let added: Bool
+        if typeStr == "add" {
+            added = true
+        } else if typeStr == "remove" || typeStr == "del" {
+            added = false
+        } else {
+            let isRemoved = msg.contains("移除") || msg.contains("刪除") || msg.contains("删除") || msg.contains("取消")
+            added = !isRemoved
+        }
+        albumCache.removeValue(forKey: albumId)
         return (added, msg.isEmpty ? (added ? "已加入云端收藏" : "已移出云端收藏") : msg)
     }
 
@@ -1118,6 +1237,7 @@ actor JMAPIClient {
         if !status.isEmpty && status != "ok" && status != "success" {
             throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "点赞失败" : msg)
         }
+        albumCache.removeValue(forKey: id)
         return msg.isEmpty ? "已点赞爱心" : msg
     }
 
@@ -1142,11 +1262,22 @@ actor JMAPIClient {
             includeAuth: true,
             retryDomains: false
         )
-        let msg = Self.asString(res["msg"])
+        let msg = Self.asString(res["msg"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = Self.asString(res["status"]).lowercased()
         let already = msg.contains("已經簽到") || msg.contains("已经签到") || msg.contains("已簽到") || msg.contains("已签到")
+        if already {
+            return JMDailyCheckinResult(
+                alreadyCheckedIn: true,
+                message: msg.isEmpty ? "今天已经签到过了" : msg
+            )
+        }
+        let succeeded = msg.contains("Jcoin") || msg.contains("EXP") || msg.contains("成功") || status == "ok" || status == "success"
+        guard succeeded else {
+            throw JMAPIError.apiBusinessError(400, msg.isEmpty ? "签到失败，请稍后重试" : msg)
+        }
         return JMDailyCheckinResult(
-            alreadyCheckedIn: already,
-            message: msg.isEmpty ? (already ? "今天已经签到过了" : "每日签到成功") : msg
+            alreadyCheckedIn: false,
+            message: msg.isEmpty ? "每日签到成功" : msg
         )
     }
 
@@ -1162,6 +1293,44 @@ actor JMAPIClient {
         return (items, total)
     }
 
+    /// 获取作品评论列表（GET /forum?mode=manhua&aid=<albumId>&page=<page>）
+    func albumComments(albumId: String, page: Int = 1) async throws -> JMForumPage {
+        let aid = albumId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !aid.isEmpty else {
+            return JMForumPage(items: [], total: 0, page: max(1, page))
+        }
+        let data = try await requestJSON(
+            path: "/forum",
+            query: [
+                "mode": "manhua",
+                "aid": aid,
+                "page": String(max(1, page)),
+            ],
+            includeAuth: true
+        )
+        let rawList = (data["list"] as? [[String: Any]]) ?? (data["content"] as? [[String: Any]]) ?? []
+        var comments: [JMForumComment] = []
+        comments.reserveCapacity(rawList.count)
+        for row in rawList {
+            let cid = Self.asString(row["CID"], default: Self.asString(row["id"]))
+            let content = Self.asString(row["content"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty else { continue }
+            let username = Self.asString(row["username"])
+            let nickname = Self.asString(row["nickname"], default: username)
+            comments.append(JMForumComment(
+                id: cid.isEmpty ? "\(aid)-\(page)-\(comments.count)" : cid,
+                username: username,
+                nickname: nickname.isEmpty ? "禁漫用户" : nickname,
+                avatar: Self.asString(row["photo"]),
+                content: content,
+                addtime: Self.asString(row["addtime"]),
+                likes: Self.asInt(row["likes"])
+            ))
+        }
+        let total = Self.asInt(data["total"], default: comments.count)
+        return JMForumPage(items: comments, total: total, page: max(1, page))
+    }
+
     private func requestText(
         path: String,
         query: [String: String] = [:],
@@ -1175,6 +1344,8 @@ actor JMAPIClient {
         let attemptTimeout: TimeInterval = 6.0
         let urlSession = session
         let ua = Self.apiUserAgent
+        let appVer = activeAppVersion
+        let currentAVS = authAVS
 
         let outcome: (text: String, domain: String)? = await withTaskGroup(of: (text: String, domain: String)?.self) { group in
             for (idx, domain) in domains.enumerated() {
@@ -1189,7 +1360,7 @@ actor JMAPIClient {
                     if Task.isCancelled { return nil }
                     do {
                         let ts = Int(Date().timeIntervalSince1970)
-                        let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts, secret: secret)
+                        let (token, tokenparam) = JMCrypto.tokenAndParam(timestamp: ts, appVersion: appVer, secret: secret)
                         guard let url = Self.buildURL(domain: domain, path: path, query: query) else {
                             return nil
                         }
@@ -1199,6 +1370,9 @@ actor JMAPIClient {
                         req.setValue(ua, forHTTPHeaderField: "user-agent")
                         req.setValue(token, forHTTPHeaderField: "token")
                         req.setValue(tokenparam, forHTTPHeaderField: "tokenparam")
+                        if let avs = currentAVS, !avs.isEmpty {
+                            req.setValue("AVS=\(avs)", forHTTPHeaderField: "Cookie")
+                        }
                         let (data, resp) = try await urlSession.data(for: req)
                         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                             return nil
@@ -1736,46 +1910,62 @@ actor JMAPIClient {
             )
         }
 
-        // 中文简繁双轨并发搜索并按作品 ID 合并去重，确保输简体也能搜到繁体条目，反之亦然
-        let results: [(idx: Int, resp: SearchResponse)] = await withTaskGroup(
-            of: (Int, SearchResponse?).self
+        // 中文简繁双轨并发搜索并按作品 ID 合并去重，保留真实错误信息避免全部失败时二次重跑全套域名超时
+        let outcomes: [(idx: Int, result: Result<SearchResponse, Error>)] = await withTaskGroup(
+            of: (Int, Result<SearchResponse, Error>).self
         ) { group in
             for (idx, variant) in variants.enumerated() {
                 group.addTask {
-                    let resp = try? await self.searchSingleVariant(
-                        keyword: variant,
-                        page: page,
-                        order: order,
-                        serverOrder: serverOrder,
-                        scope: scope,
-                        timeRange: timeRange,
-                        localFavoriteIds: localFavoriteIds
-                    )
-                    return (idx, resp)
+                    do {
+                        let resp = try await self.searchSingleVariant(
+                            keyword: variant,
+                            page: page,
+                            order: order,
+                            serverOrder: serverOrder,
+                            scope: scope,
+                            timeRange: timeRange,
+                            localFavoriteIds: localFavoriteIds
+                        )
+                        return (idx, .success(resp))
+                    } catch {
+                        return (idx, .failure(error))
+                    }
                 }
             }
-            var collected: [(Int, SearchResponse)] = []
-            for await (idx, resp) in group {
-                if let resp {
-                    collected.append((idx, resp))
-                }
+            var collected: [(Int, Result<SearchResponse, Error>)] = []
+            for await entry in group {
+                collected.append(entry)
             }
             return collected.sorted { $0.0 < $1.0 }
         }
 
         try Task.checkCancellation()
 
+        var results: [(idx: Int, resp: SearchResponse)] = []
+        var terminalError: Error? = nil
+        var firstError: Error? = nil
+        for entry in outcomes {
+            switch entry.result {
+            case .success(let resp):
+                results.append((entry.idx, resp))
+            case .failure(let err):
+                if err is CancellationError {
+                    throw CancellationError()
+                }
+                if firstError == nil { firstError = err }
+                if let jmErr = err as? JMAPIError {
+                    switch jmErr {
+                    case .authRequired, .apiBusinessError:
+                        if terminalError == nil { terminalError = jmErr }
+                    default:
+                        break
+                    }
+                }
+            }
+        }
+
         guard !results.isEmpty else {
-            // 全部变体均失败时，用原词重跑一次以抛出明确错误信息
-            return try await searchSingleVariant(
-                keyword: trimmed,
-                page: page,
-                order: order,
-                serverOrder: serverOrder,
-                scope: scope,
-                timeRange: timeRange,
-                localFavoriteIds: localFavoriteIds
-            )
+            throw terminalError ?? firstError ?? JMAPIError.allDomainsFailed("搜索失败")
         }
 
         // 交错合并多变体结果并按 ID 去重，既保留原词优先，也把繁/简命中的高相关作品靠前呈现
@@ -1890,24 +2080,32 @@ actor JMAPIClient {
 
         let authors = Self.asAuthorList(data["author"])
         let tags = Self.asStringArray(data["tags"])
+        let works = Self.asStringArray(data["works"])
+        let actors = Self.asStringArray(data["actors"])
+        let relatedAlbums = Self.parseSummaryList(data["related_list"])
         let desc = Self.asString(data["description"])
         let pageCount = Self.asInt(data["total_photos"])
         let views = Self.asString(data["total_views"])
         let likes = Self.asString(data["likes"])
+        let commentCount = Self.asInt(data["comment_total"])
+        let isFavorite = Self.asBool(data["is_favorite"])
+        let isLiked = Self.asBool(data["liked"])
 
         var chapters: [ChapterItem] = []
+        var seenChapterIds = Set<String>()
         if let series = data["series"] as? [[String: Any]], !series.isEmpty {
             for row in series {
                 let cid = Self.asString(row["id"])
-                let ctitle = Self.asString(row["name"])
-                if !cid.isEmpty {
-                    let nextIndex = chapters.count + 1
-                    chapters.append(ChapterItem(
-                        id: cid,
-                        title: ctitle.isEmpty ? "第 \(nextIndex) 话" : ctitle,
-                        index: nextIndex
-                    ))
-                }
+                guard !cid.isEmpty, seenChapterIds.insert(cid).inserted else { continue }
+                let ctitle = Self.asString(row["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let sortLabel = Self.asString(row["sort"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let nextIndex = chapters.count + 1
+                let fallbackTitle = sortLabel.isEmpty ? "第 \(nextIndex) 话" : "第 \(sortLabel) 话"
+                chapters.append(ChapterItem(
+                    id: cid,
+                    title: ctitle.isEmpty ? fallbackTitle : ctitle,
+                    index: nextIndex
+                ))
             }
         }
         if chapters.isEmpty {
@@ -1923,7 +2121,13 @@ actor JMAPIClient {
             pageCount: pageCount,
             views: views,
             likes: likes,
-            chapters: chapters
+            chapters: chapters,
+            works: works,
+            actors: actors,
+            relatedAlbums: relatedAlbums,
+            commentCount: commentCount,
+            isFavorite: isFavorite,
+            isLiked: isLiked
         )
         if albumCache.count >= 60 {
             albumCache = albumCache.filter { $0.value.isValid }
@@ -1958,6 +2162,9 @@ actor JMAPIClient {
             scrambleId: scrambleId,
             imageDomain: domain
         )
+        if photoCache.count >= 120 {
+            photoCache.removeAll()
+        }
         photoCache[pid] = detail
         return detail
     }
@@ -1968,6 +2175,7 @@ actor JMAPIClient {
         }
         let now = Date()
         if let known = serverScrambleId, now.timeIntervalSince(serverScrambleIdFetchedAt) < 21600 {
+            if scrambleCache.count >= 200 { scrambleCache.removeAll() }
             scrambleCache[photoId] = known
             return known
         }
@@ -1990,11 +2198,12 @@ actor JMAPIClient {
                let parsed = Int(html[range]) {
                 serverScrambleId = parsed
                 serverScrambleIdFetchedAt = Date()
+                if scrambleCache.count >= 200 { scrambleCache.removeAll() }
                 scrambleCache[photoId] = parsed
                 return parsed
             }
         }
-        scrambleCache[photoId] = ImageDescrambler.scramble220980
+        // 请求失败时仅返回兜底值而不永久写入缓存，便于下次重试恢复正确切片
         return ImageDescrambler.scramble220980
     }
 

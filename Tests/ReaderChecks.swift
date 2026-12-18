@@ -58,6 +58,21 @@ struct ReaderChecks {
         precondition(JMComicCategory.allCases.count == 9 && SearchOrder.allCases.count == 9)
         precondition(SearchScope.allCases.count == 5 && SearchTimeRange.allCases.count == 4)
 
+        // JMCrypto 协议工具与脏 JSON 容错校验
+        precondition(JMCrypto.isVersion("2.1.16", newerThan: "2.1.15"))
+        precondition(JMCrypto.isVersion("2.2.0", newerThan: "2.1.15"))
+        precondition(!JMCrypto.isVersion("2.1.15", newerThan: "2.1.15"))
+        precondition(!JMCrypto.isVersion("2.1.14", newerThan: "2.1.15"))
+        let (_, tp) = JMCrypto.tokenAndParam(timestamp: 1700000000, appVersion: "2.1.18")
+        precondition(tp == "1700000000,2.1.18")
+        let dirtyJSON = Data("Warning: PHP Notice\n{\"code\":200,\"data\":\"abc\"}  \n".utf8)
+        let parsed = JMCrypto.extractJSONObject(from: dirtyJSON)
+        precondition((parsed?["code"] as? Int) == 200 && (parsed?["data"] as? String) == "abc")
+        precondition(JMCrypto.extractJSONObject(from: Data("<html>WAF</html>".utf8)) == nil)
+        state.cachedImageDomains = ["cdn-msp.jmdanjonproxy.vip"]
+        let restoredWithImg = try decoder.decode(PersistedState.self, from: JSONEncoder().encode(state))
+        precondition(restoredWithImg.cachedImageDomains == ["cdn-msp.jmdanjonproxy.vip"])
+
         precondition(!ImageValidation.isImage(Data(repeating: 65, count: 4096)))
         let context = CGContext(data: nil, width: 12, height: 12, bitsPerComponent: 8, bytesPerRow: 0,
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!

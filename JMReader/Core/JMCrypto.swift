@@ -50,6 +50,36 @@ enum JMCrypto {
         try decryptBase64(base64String, keySource: "\(timestamp)\(secret)")
     }
 
+    /// 比较形如 "2.1.16" 与 "2.1.15" 的语义版本号，用于 /setting 自动升级客户端协议版本
+    static func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
+        let a = lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ".").map { Int($0.filter(\.isNumber)) ?? 0 }
+        let b = rhs.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: ".").map { Int($0.filter(\.isNumber)) ?? 0 }
+        guard !a.isEmpty else { return false }
+        let count = max(a.count, b.count)
+        for i in 0..<count {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv }
+        }
+        return false
+    }
+
+    /// 容错解析 JSON 对象：兼容 JM 服务端偶发在 JSON 前输出的 BOM 或 PHP 警告杂字符
+    static func extractJSONObject(from data: Data) -> [String: Any]? {
+        if let direct = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return direct
+        }
+        guard let start = data.firstIndex(of: 0x7B),
+              let end = data.lastIndex(of: 0x7D),
+              start < end else {
+            return nil
+        }
+        let slice = data[start...end]
+        return try? JSONSerialization.jsonObject(with: slice) as? [String: Any]
+    }
+
     /// 解密云端动态域名配置文本（对应 newsvr-2025.txt）
     static func decryptDomainServerText(_ rawText: String) throws -> [String] {
         var cleaned = rawText
