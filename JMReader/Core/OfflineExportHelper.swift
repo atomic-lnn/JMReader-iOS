@@ -42,24 +42,38 @@ enum OfflineExportHelper {
         let outURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("JM\(album.id)_\(prefix).pdf")
 
-        try await Task.detached(priority: .userInitiated) {
+        try await Task.detached(priority: .userInitiated) { [imageURLs] in
             try? FileManager.default.removeItem(at: outURL)
             let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 800, height: 1130))
+            var completed = false
+            var decodeFailed = false
+            defer {
+                if !completed { try? FileManager.default.removeItem(at: outURL) }
+            }
             try renderer.writePDF(to: outURL) { ctx in
                 for url in imageURLs {
-                    try autoreleasepool {
+                    let rendered = autoreleasepool { () -> Bool in
                         guard let data = try? Data(contentsOf: url),
                               let img = ImageSizingHelper.decode(data, maxPixelDimension: 2400),
                               img.size.width > 0,
-                              img.size.height > 0 else { throw JMAPIError.missingData("页面解码失败，请先修复离线文件") }
+                              img.size.height > 0 else { return false }
                         let pageW: CGFloat = min(1200, max(400, img.size.width))
                         let pageH: CGFloat = pageW * (img.size.height / img.size.width)
                         let rect = CGRect(x: 0, y: 0, width: pageW, height: pageH)
                         ctx.beginPage(withBounds: rect, pageInfo: [:])
                         img.draw(in: rect)
+                        return true
+                    }
+                    guard rendered else {
+                        decodeFailed = true
+                        return
                     }
                 }
             }
+            if decodeFailed {
+                throw JMAPIError.missingData("页面解码失败，请先修复离线文件")
+            }
+            completed = true
         }.value
 
         return outURL
