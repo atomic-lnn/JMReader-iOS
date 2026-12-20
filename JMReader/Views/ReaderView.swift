@@ -1203,6 +1203,9 @@ struct ReaderView: View {
 
     private func scheduleHide() {
         hideTask?.cancel()
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-testReaderToolbar") { return }
+        #endif
         guard showBars, !isLoadingChapter, chapterError == nil, !voiceOver,
               !showDisplayPanel, !showChapterSheet else { return }
         hideTask = Task { @MainActor in
