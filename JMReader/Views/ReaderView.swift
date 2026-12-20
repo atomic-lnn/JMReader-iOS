@@ -108,7 +108,7 @@ struct ReaderView: View {
 
     var body: some View {
         ZStack {
-            (barScheme == .dark ? Color.black : Color(red: 0.96, green: 0.96, blue: 0.97))
+            (barScheme == .dark ? Color.black : AppTheme.background(.light))
                 .ignoresSafeArea()
 
             if isLoadingChapter {
@@ -172,14 +172,18 @@ struct ReaderView: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     Spacer(minLength: 0)
-                    if showDisplayPanel {
-                        ScrollView {
-                            displaySettingsPanel
+                    GlassGroup(spacing: 10) {
+                        VStack(spacing: 0) {
+                            if showDisplayPanel {
+                                ScrollView {
+                                    displaySettingsPanel
+                                }
+                                .frame(maxHeight: 430)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
+                            bottomBar
                         }
-                        .frame(maxHeight: 430)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    bottomBar
                 }
                 .environment(\.colorScheme, barScheme)
                 .transition(.opacity)
@@ -694,11 +698,11 @@ struct ReaderView: View {
                 loadWindow(around: currentPage)
             } label: {
                 Text("连续滚动")
-                    .font(.caption.weight(.medium))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(AppTheme.accentForeground(barScheme))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
-                    .glassChoice(barScheme, selected: true)
+                    .background(Capsule().fill(AppTheme.accent(barScheme)))
             }
             .buttonStyle(GlassPressStyle())
 
@@ -716,11 +720,7 @@ struct ReaderView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().stroke(AppTheme.stroke(barScheme), lineWidth: 0.6))
-        )
+        .liquidGlassPill(barScheme, interactive: false)
         .padding(.horizontal, 16)
     }
 
@@ -782,7 +782,7 @@ struct ReaderView: View {
             }
         }
         .padding(.horizontal, 4)
-        .glassCard(barScheme, cornerRadius: 22)
+        .liquidGlassPanel(barScheme, cornerRadius: 26)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
     }
@@ -897,7 +897,7 @@ struct ReaderView: View {
                 }
             ))
             .font(.subheadline)
-            .tint(AppTheme.accent(barScheme))
+            .tint(AppTheme.toggleTint(barScheme))
 
             if config.localAlbum == nil && !availableImageDomains.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -923,11 +923,17 @@ struct ReaderView: View {
                                     }
                                 } label: {
                                     Text("线路 \(idx + 1)")
-                                        .font(.caption.weight(active ? .medium : .regular))
+                                        .font(.caption.weight(active ? .semibold : .regular))
                                         .foregroundColor(active ? AppTheme.accentForeground(barScheme) : AppTheme.text(barScheme))
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
-                                        .glassChoice(barScheme, selected: active)
+                                        .background(
+                                            Capsule().fill(
+                                                active
+                                                    ? AppTheme.accent(barScheme)
+                                                    : AppTheme.text(barScheme).opacity(barScheme == .dark ? 0.12 : 0.08)
+                                            )
+                                        )
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(GlassPressStyle())
@@ -939,7 +945,7 @@ struct ReaderView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
-        .glassCard(barScheme, cornerRadius: 22)
+        .liquidGlassPanel(barScheme, cornerRadius: 26)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
     }
@@ -947,14 +953,20 @@ struct ReaderView: View {
     private func pillButton(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.weight(active ? .medium : .regular))
+                .font(.caption.weight(active ? .semibold : .regular))
                 .foregroundColor(active ? AppTheme.accentForeground(barScheme) : AppTheme.text(barScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
                 .padding(.horizontal, 6)
-                .glassChoice(barScheme, selected: active)
+                .background(
+                    Capsule().fill(
+                        active
+                            ? AppTheme.accent(barScheme)
+                            : AppTheme.text(barScheme).opacity(barScheme == .dark ? 0.12 : 0.08)
+                    )
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(GlassPressStyle())
@@ -1058,7 +1070,7 @@ struct ReaderView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .glassCard(barScheme, cornerRadius: 22)
+        .liquidGlassPanel(barScheme, cornerRadius: 26)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
     }

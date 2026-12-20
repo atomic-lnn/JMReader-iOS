@@ -11,12 +11,17 @@ permissions:
 
 jobs:
   dock-ui:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Xcode 26 & iOS 26 SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun swiftc --version
       - name: Generate simulator project
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
@@ -29,7 +34,12 @@ jobs:
           if ! xcrun simctl list runtimes available | grep -Fq "$runtime"; then
             xcodebuild -downloadPlatform iOS
           fi
-          simulator=$(xcrun simctl create "JMReader Test" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime")
+          device_type=$(xcrun simctl list devicetypes | grep -Eo 'com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-(17|16|15)' | head -n 1)
+          if [ -z "$device_type" ]; then
+            device_type=$(xcrun simctl list devicetypes | grep -Eo 'com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-[^)]+' | head -n 1)
+          fi
+          echo "Using simulator device type: $device_type ($runtime)"
+          simulator=$(xcrun simctl create "JMReader Test" "$device_type" "$runtime")
           xcrun simctl boot "$simulator"
           xcodebuild test -project JMReader.xcodeproj -scheme JMReader \
             -destination "platform=iOS Simulator,id=$simulator" \
@@ -38,13 +48,19 @@ jobs:
 
   build-ipa:
     needs: dock-ui
-    runs-on: macos-15-intel
+    runs-on: macos-26
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Verify Xcode 26 & iOS 26 SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun swiftc --version
 
       - name: Check offline, reading and image policies
         run: |

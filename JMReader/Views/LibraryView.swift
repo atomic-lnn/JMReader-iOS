@@ -47,6 +47,7 @@ struct LibraryView: View {
     @State private var shareItem: IdentifiableShareURL?
     @State private var libraryAlert: String?
     @State private var isBusyOfflineTask = false
+    @Namespace private var tabNamespace
 
     // 云端收藏与观看记录状态（仅登录后展示）
     @State private var favoritesSource: Int = 0   // 0=本地书架, 1=云端收藏
@@ -85,117 +86,46 @@ struct LibraryView: View {
             ZStack {
                 AppTheme.ambientBackground(scheme)
 
-                VStack(spacing: 0) {
-                    // 栞间风格书架大标题 + 右上角悬浮毛玻璃圆钮
-                    HStack {
-                        Text("书架")
-                            .font(.system(size: 32, weight: .medium))
-                            .foregroundColor(AppTheme.text(scheme))
-                        Spacer()
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                showingFilterBar.toggle()
-                                if !showingFilterBar { filterText = "" }
-                            }
-                        } label: {
-                            Image(systemName: showingFilterBar ? "xmark" : "line.3.horizontal.decrease")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(AppTheme.text(scheme))
-                                .frame(width: 40, height: 40)
-                                .liquidGlassCircle(scheme)
-                        }
-                        .buttonStyle(GlassPressStyle())
+                ZStack {
+                    if visitedTabs.contains(.favorites) {
+                        favoritesContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(selectedTab == .favorites ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .favorites)
+                            .zIndex(selectedTab == .favorites ? 1 : 0)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
-
-                    if showingFilterBar {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 14))
-                                .foregroundColor(AppTheme.textDim(scheme))
-                            TextField("筛选当前列表（支持简繁互通）…", text: $filterText)
-                                .font(.system(size: 13.5))
-                                .foregroundColor(AppTheme.text(scheme))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .glassCard(scheme, cornerRadius: 16)
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 8)
+                    if visitedTabs.contains(.authors) {
+                        authorsContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(selectedTab == .authors ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .authors)
+                            .zIndex(selectedTab == .authors ? 1 : 0)
                     }
-
-                    // 栞间式轻盈胶囊分段
-                    HStack(spacing: 3) {
-                        ForEach(Tab.allCases) { tab in
-                            let active = (selectedTab == tab)
-                            Button {
-                                visitedTabs.insert(tab)
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    selectedTab = tab
-                                }
-                            } label: {
-                                Text(tabLabel(tab))
-                                    .font(.system(size: 12.5, weight: active ? .medium : .regular))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                    .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .padding(.horizontal, 2)
-                                    .background {
-                                        if active {
-                                            Color.clear.glassPill(scheme)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(GlassPressStyle())
-                        }
+                    if visitedTabs.contains(.history) {
+                        historyContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(selectedTab == .history ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .history)
+                            .zIndex(selectedTab == .history ? 1 : 0)
                     }
-                    .padding(3.5)
-                    .glassCard(scheme, cornerRadius: 16)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 10)
-
-                    ZStack {
-                        if visitedTabs.contains(.favorites) {
-                            favoritesContent
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(selectedTab == .favorites ? 1 : 0)
-                                .allowsHitTesting(selectedTab == .favorites)
-                                .zIndex(selectedTab == .favorites ? 1 : 0)
-                        }
-                        if visitedTabs.contains(.authors) {
-                            authorsContent
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(selectedTab == .authors ? 1 : 0)
-                                .allowsHitTesting(selectedTab == .authors)
-                                .zIndex(selectedTab == .authors ? 1 : 0)
-                        }
-                        if visitedTabs.contains(.history) {
-                            historyContent
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(selectedTab == .history ? 1 : 0)
-                                .allowsHitTesting(selectedTab == .history)
-                                .zIndex(selectedTab == .history ? 1 : 0)
-                        }
-                        if visitedTabs.contains(.offline) {
-                            offlineContent
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(selectedTab == .offline ? 1 : 0)
-                                .allowsHitTesting(selectedTab == .offline)
-                                .zIndex(selectedTab == .offline ? 1 : 0)
-                        }
-                        if visitedTabs.contains(.downloads) {
-                            downloadsContent
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(selectedTab == .downloads ? 1 : 0)
-                                .allowsHitTesting(selectedTab == .downloads)
-                                .zIndex(selectedTab == .downloads ? 1 : 0)
-                        }
+                    if visitedTabs.contains(.offline) {
+                        offlineContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(selectedTab == .offline ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .offline)
+                            .zIndex(selectedTab == .offline ? 1 : 0)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if visitedTabs.contains(.downloads) {
+                        downloadsContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(selectedTab == .downloads ? 1 : 0)
+                            .allowsHitTesting(selectedTab == .downloads)
+                            .zIndex(selectedTab == .downloads ? 1 : 0)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    floatingLibraryHeader
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -270,6 +200,92 @@ struct LibraryView: View {
             .onAppear {
                 hideDock = !navPath.isEmpty
             }
+        }
+    }
+
+    private var floatingLibraryHeader: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("书架")
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundColor(AppTheme.text(scheme))
+                Spacer()
+                Button {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.84)) {
+                        showingFilterBar.toggle()
+                        if !showingFilterBar { filterText = "" }
+                    }
+                } label: {
+                    Image(systemName: showingFilterBar ? "xmark" : "line.3.horizontal.decrease")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(AppTheme.text(scheme))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .liquidGlassButtonStyle()
+                .liquidGlassCircle(scheme)
+            }
+
+            if showingFilterBar {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14))
+                        .foregroundColor(AppTheme.textDim(scheme))
+                    TextField("筛选当前列表（支持简繁互通）…", text: $filterText)
+                        .font(.system(size: 13.5))
+                        .foregroundColor(AppTheme.text(scheme))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .liquidGlassPill(scheme, interactive: false)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            HStack(spacing: 3) {
+                ForEach(Tab.allCases) { tab in
+                    let active = (selectedTab == tab)
+                    Button {
+                        visitedTabs.insert(tab)
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            selectedTab = tab
+                        }
+                    } label: {
+                        Text(tabLabel(tab))
+                            .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .padding(.horizontal, 2)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.085))
+                                        .overlay {
+                                            Capsule()
+                                                .strokeBorder(
+                                                    Color.white.opacity(scheme == .dark ? 0.14 : 0.50),
+                                                    lineWidth: 0.5
+                                                )
+                                        }
+                                        .matchedGeometryEffect(id: "library.activeTab", in: tabNamespace)
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .liquidGlassButtonStyle()
+                }
+            }
+            .padding(4)
+            .liquidGlassPill(scheme, interactive: true)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(alignment: .top) {
+            ScrollEdgeFade(edge: .top, height: 112)
+                .ignoresSafeArea(edges: .top)
         }
     }
 
@@ -439,6 +455,7 @@ struct LibraryView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 96)
                 }
+                .liquidScrollEdge()
             }
         }
     }
@@ -514,6 +531,7 @@ struct LibraryView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 96)
                 }
+                .liquidScrollEdge()
             }
         }
     }
@@ -608,6 +626,7 @@ struct LibraryView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 96)
                 }
+                .liquidScrollEdge()
             }
         }
     }
@@ -697,6 +716,7 @@ struct LibraryView: View {
                     .padding(.top, 4)
                     .padding(.bottom, 96)
                 }
+                .liquidScrollEdge()
             }
         }
     }

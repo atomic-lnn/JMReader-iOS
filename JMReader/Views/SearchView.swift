@@ -101,51 +101,46 @@ struct SearchView: View {
                 AppTheme.ambientBackground(scheme)
 
                 VStack(spacing: 0) {
-                    // 顶部大标题 + 返回/多标签模式切换
-                    HStack(spacing: 8) {
+                    // 顶部大标题 + 左上角返回 / 多标签模式切换
+                    HStack(spacing: 10) {
+                        if isMultiTagMode {
+                            GlassBackButton {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    isMultiTagMode = false
+                                }
+                            }
+                        } else if !activeKeyword.isEmpty || selectedCategory != .all {
+                            GlassBackButton {
+                                resetToSearchHome()
+                            }
+                        }
+
                         Text(isMultiTagMode ? "多标签筛选" : "搜索")
-                            .font(.system(size: 30, weight: .medium))
+                            .font(.system(size: 30, weight: .semibold))
                             .foregroundColor(AppTheme.text(scheme))
                             .lineLimit(1)
                         Spacer()
 
-                        if !isMultiTagMode && (!activeKeyword.isEmpty || selectedCategory != .all) {
+                        if !isMultiTagMode {
                             Button {
-                                resetToSearchHome()
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    isMultiTagMode = true
+                                }
                             } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "chevron.left")
-                                        .font(.system(size: 11.5, weight: .medium))
-                                    Text("返回")
+                                HStack(spacing: 4) {
+                                    Image(systemName: "tag")
+                                        .font(.system(size: 12, weight: .semibold))
+                                    Text(multiTagToggleTitle)
                                         .font(.caption.weight(.medium))
                                 }
                                 .foregroundColor(AppTheme.text(scheme))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .glassPill(scheme)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 8)
+                                .contentShape(Capsule())
                             }
-                            .buttonStyle(GlassPressStyle())
+                            .liquidGlassButtonStyle()
+                            .liquidGlassPill(scheme)
                         }
-
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                isMultiTagMode.toggle()
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: isMultiTagMode ? "magnifyingglass" : "tag")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                Text(multiTagToggleTitle)
-                                    .font(.caption.weight(.medium))
-                            }
-                            .foregroundColor(isMultiTagMode ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .glassChoice(scheme, selected: isMultiTagMode)
-                        }
-                        .buttonStyle(GlassPressStyle())
                     }
                     .padding(.horizontal, 18)
                     .padding(.top, 8)
@@ -156,6 +151,15 @@ struct SearchView: View {
                     } else {
                         keywordSearchView
                     }
+                }
+            }
+            .swipeBack(enabled: isMultiTagMode || !activeKeyword.isEmpty || selectedCategory != .all) {
+                if isMultiTagMode {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                        isMultiTagMode = false
+                    }
+                } else {
+                    resetToSearchHome()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -233,11 +237,13 @@ struct SearchView: View {
                 } label: {
                     Label(categoriesExpanded ? "收起" : "全部分类", systemImage: categoriesExpanded ? "chevron.up" : "square.grid.2x2")
                         .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 34)
-                        .glassPill(scheme)
+                        .foregroundColor(AppTheme.text(scheme))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(GlassPressStyle())
+                .liquidGlassButtonStyle()
+                .glassPill(scheme)
             }
             if categoriesExpanded {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 8) {
@@ -271,10 +277,11 @@ struct SearchView: View {
                 .font(.subheadline)
                 .foregroundColor(selected ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
                 .padding(.horizontal, 12)
-                .frame(maxWidth: categoriesExpanded ? .infinity : nil, minHeight: 34)
-                .glassChoice(scheme, selected: selected)
+                .frame(maxWidth: categoriesExpanded ? .infinity : nil, minHeight: 36)
+                .contentShape(Capsule())
         }
-        .buttonStyle(GlassPressStyle())
+        .liquidGlassButtonStyle()
+        .glassChoice(scheme, selected: selected)
     }
 
     // MARK: - 关键词 & 分类搜索视图
@@ -529,6 +536,7 @@ struct SearchView: View {
                 }
                 Color.clear.frame(height: 92)
             }
+            .liquidScrollEdge()
         }
     }
 
@@ -546,13 +554,8 @@ struct SearchView: View {
                         Spacer()
                         if !selectedTags.isEmpty {
                             Button("清空") {
-                                tagTaskController.cancel()
                                 selectedTags.removeAll()
-                                tagResults = []
-                                tagHasSearched = false
-                                tagErrorMessage = nil
-                                isTagLoading = false
-                                isTagPickerExpanded = true
+                                resetTagSearchState()
                             }
                             .font(.caption)
                             .foregroundColor(AppTheme.textDim(scheme))
@@ -839,7 +842,7 @@ struct SearchView: View {
 
     private func tagPickerBlockCard(title: String, tags: [String], isMultiSelect: Bool) -> some View {
         let isExpanded = expandedBlockTitles.contains(title)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
                     if expandedBlockTitles.contains(title) {
@@ -861,6 +864,10 @@ struct SearchView: View {
                         .font(.caption2.weight(.medium))
                         .foregroundColor(AppTheme.textDim(scheme))
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
             }
             .buttonStyle(GlassPressStyle())
 
@@ -885,20 +892,42 @@ struct SearchView: View {
                                 .padding(.vertical, 7)
                                 .frame(maxWidth: .infinity)
                                 .foregroundColor(picked ? AppTheme.accentForeground(scheme) : AppTheme.text(scheme))
-                                .glassChoice(scheme, selected: picked)
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(GlassPressStyle())
+                        .liquidGlassButtonStyle()
+                        .glassChoice(scheme, selected: picked)
                     }
                 }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
             }
         }
-        .padding(12)
         .glassCard(scheme, cornerRadius: 14)
+    }
+
+    private func resetTagSearchState() {
+        tagTaskController.cancel()
+        tagResults = []
+        tagPage = 1
+        tagTotal = 0
+        tagHasMore = false
+        tagIsApproximate = false
+        tagHasSearched = false
+        tagErrorMessage = nil
+        isTagLoading = false
+        withAnimation(.easeInOut(duration: 0.18)) {
+            isTagPickerExpanded = true
+        }
     }
 
     private func toggleSelectedTag(_ tag: String) {
         if let idx = selectedTags.firstIndex(of: tag) {
             selectedTags.remove(at: idx)
+            if selectedTags.isEmpty {
+                resetTagSearchState()
+            } else if tagHasSearched {
+                startTagSearch(reset: true)
+            }
         } else if selectedTags.count < maxSelectedTags {
             selectedTags.append(tag)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -907,6 +936,11 @@ struct SearchView: View {
 
     private func removeSelectedTag(_ tag: String) {
         selectedTags.removeAll { $0 == tag }
+        if selectedTags.isEmpty {
+            resetTagSearchState()
+        } else if tagHasSearched {
+            startTagSearch(reset: true)
+        }
     }
 
     private func addCustomTag() {
@@ -1511,51 +1545,56 @@ struct ScopedSearchView: View {
                         }
                         Color.clear.frame(height: 36)
                     }
+                    .liquidScrollEdge()
                 }
             }
         }
         .swipeBack { goBack() }
         .overlay(alignment: .top) {
-            // 顶部悬浮毛玻璃导航栏
+            // 顶部悬浮液态玻璃导航栏
             VStack(spacing: 0) {
                 ZStack {
-                    ScrollEdgeFade(edge: .top, height: 74)
+                    ScrollEdgeFade(edge: .top, height: 68)
                         .ignoresSafeArea(edges: .top)
 
-                    HStack(spacing: 10) {
-                        GlassBackButton(action: goBack)
+                    GlassGroup(spacing: 10) {
+                        HStack(spacing: 10) {
+                            GlassBackButton(action: goBack)
 
-                        Spacer()
+                            Spacer()
 
-                        Text(headerTitle)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundColor(AppTheme.text(scheme))
-                            .lineLimit(1)
+                            Text(headerTitle)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .lineLimit(1)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .liquidGlassPill(scheme, interactive: false)
 
-                        Spacer()
+                            Spacer()
 
-                        if request.scope == .author {
-                            let isFav = store.isFavoriteAuthor(request.keyword)
-                            Button {
-                                let on = store.toggleFavoriteAuthor(
-                                    request.keyword,
-                                    sampleAlbumId: items.first?.id ?? ""
-                                )
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                showNotice(on ? "已收藏作者「\(request.keyword)」" : "已取消收藏作者「\(request.keyword)」")
-                            } label: {
-                                Image(systemName: isFav ? "star.fill" : "star")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundColor(isFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
-                                    .frame(width: 40, height: 40)
-                                    .liquidGlassCircle(scheme)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
+                            if request.scope == .author {
+                                let isFav = store.isFavoriteAuthor(request.keyword)
+                                Button {
+                                    let on = store.toggleFavoriteAuthor(
+                                        request.keyword,
+                                        sampleAlbumId: items.first?.id ?? ""
+                                    )
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    showNotice(on ? "已收藏作者「\(request.keyword)」" : "已取消收藏作者「\(request.keyword)」")
+                                } label: {
+                                    Image(systemName: isFav ? "star.fill" : "star")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(isFav ? AppTheme.starAccent(scheme) : AppTheme.text(scheme))
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Circle())
+                                }
+                                .liquidGlassButtonStyle()
+                                .liquidGlassCircle(scheme)
+                                .accessibilityLabel(isFav ? "取消收藏作者" : "收藏作者")
+                            } else {
+                                Color.clear.frame(width: 44, height: 44)
                             }
-                            .buttonStyle(GlassPressStyle())
-                            .accessibilityLabel(isFav ? "取消收藏作者" : "收藏作者")
-                        } else {
-                            Color.clear.frame(width: 44, height: 44)
                         }
                     }
                     .padding(.horizontal, 16)

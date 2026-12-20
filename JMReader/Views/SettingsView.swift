@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @EnvironmentObject private var store: LocalStore
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openURL) private var openURL
 
     @State private var apiDomainsText = ""
     @State private var imageDomainsText = ""
@@ -11,6 +12,7 @@ struct SettingsView: View {
     @State private var showingImporter = false
     @State private var backupDoc = BackupDocument()
     @State private var alertMessage: String?
+    @State private var updateReleaseURL: URL?
     @State private var showingDomainProbe = false
     @State private var showingLoginSheet = false
     @State private var showingLogoutConfirm = false
@@ -300,6 +302,7 @@ struct SettingsView: View {
                 .padding(.top, 6)
                 .padding(.bottom, 96)
             }
+            .liquidScrollEdge()
         }
         .onAppear {
             apiDomainsText = store.settings.apiDomains
@@ -343,9 +346,21 @@ struct SettingsView: View {
         }
         .alert("提示", isPresented: Binding(
             get: { alertMessage != nil },
-            set: { if !$0 { alertMessage = nil } }
+            set: {
+                if !$0 {
+                    alertMessage = nil
+                    updateReleaseURL = nil
+                }
+            }
         )) {
-            Button("好", role: .cancel) {}
+            if let releaseURL = updateReleaseURL {
+                Button("前往下载") {
+                    openURL(releaseURL)
+                }
+                Button("稍后", role: .cancel) {}
+            } else {
+                Button("好", role: .cancel) {}
+            }
         } message: {
             Text(alertMessage ?? "")
         }
@@ -501,7 +516,7 @@ struct SettingsView: View {
                 .buttonStyle(GlassRowPressStyle())
             }
         }
-        .liquidGlassPanel(scheme, cornerRadius: 30)
+        .contentCard(scheme, cornerRadius: 26)
     }
 
     private func avatarView(_ user: JMUserProfile) -> some View {
@@ -559,7 +574,7 @@ struct SettingsView: View {
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .liquidGlassPanel(scheme, cornerRadius: 26)
+        .contentCard(scheme, cornerRadius: 22)
     }
 
     private var separator: some View {
@@ -637,7 +652,7 @@ struct SettingsView: View {
                     .foregroundColor(AppTheme.text(scheme).opacity(0.68))
             }
         }
-        .toggleStyle(SwitchToggleStyle(tint: AppTheme.text(scheme)))
+        .toggleStyle(SwitchToggleStyle(tint: AppTheme.toggleTint(scheme)))
         .padding(.horizontal, 15)
         .padding(.vertical, 11)
     }
@@ -771,18 +786,45 @@ struct SettingsView: View {
     private func checkGitHubUpdate() async {
         guard !isCheckingUpdate else { return }
         isCheckingUpdate = true
+        updateReleaseURL = nil
         defer { isCheckingUpdate = false }
-        guard let url = URL(string: "https://api.github.com/repos/atomic-lnn/JMReader-iOS/releases/latest") else {
+
+        let repoBase = "https://github.com/atomic-lnn/JMReader-iOS"
+        let releasesWebURL = URL(string: "\(repoBase)/releases/latest")!
+
+        // 1. 优先通过网页 HEAD 重定向检测最新 Release（无 api.github.com 60次/小时限流）
+        var headReq = URLRequest(url: releasesWebURL)
+        headReq.httpMethod = "HEAD"
+        headReq.timeoutInterval = 10
+        headReq.setValue("JMReader-iOS", forHTTPHeaderField: "User-Agent")
+
+        if let (_, resp) = try? await URLSession.shared.data(for: headReq),
+           let http = resp as? HTTPURLResponse,
+           (200...399).contains(http.statusCode),
+           let finalURL = http.url,
+           let tag = extractReleaseTag(from: finalURL) {
+            presentUpdateResult(tag: tag, releaseURL: finalURL)
             return
         }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 10
-        req.setValue("JMReader-iOS", forHTTPHeaderField: "User-Agent")
+
+        // 2. 回退到 GitHub REST API
+        guard let apiURL = URL(string: "https://api.github.com/repos/atomic-lnn/JMReader-iOS/releases/latest") else {
+            return
+        }
+        var apiReq = URLRequest(url: apiURL)
+        apiReq.timeoutInterval = 10
+        apiReq.setValue("JMReader-iOS", forHTTPHeaderField: "User-Agent")
+        apiReq.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await URLSession.shared.data(for: apiReq)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             if code == 404 {
-                alertMessage = "当前版本 v\(appVersion)（仓库暂无已发布的 Release）。"
+                alertMessage = "当前版本 v\(appVersion)（仓库暂无已发布的正式 Release，或网络节点拦截了 GitHub API）。"
+                return
+            }
+            if code == 403 {
+                updateReleaseURL = releasesWebURL
+                alertMessage = "当前出口 IP 触发了 GitHub API 频率限制（HTTP 403），可直接打开 Releases 页面查看。"
                 return
             }
             guard (200...299).contains(code),
@@ -791,15 +833,43 @@ struct SettingsView: View {
                 alertMessage = "检查更新失败（HTTP \(code)）。"
                 return
             }
-            let latest = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-            if latest == appVersion {
-                alertMessage = "当前已是最新版本 v\(appVersion)。"
-            } else {
-                alertMessage = "发现新版本 \(tag)（当前 v\(appVersion)），可前往 GitHub Releases 下载最新 .ipa。"
-            }
+            let htmlURL = (json["html_url"] as? String).flatMap(URL.init(string:)) ?? releasesWebURL
+            presentUpdateResult(tag: tag, releaseURL: htmlURL)
         } catch {
             alertMessage = "检查更新失败：\(error.localizedDescription)"
         }
+    }
+
+    private func extractReleaseTag(from url: URL) -> String? {
+        let parts = url.pathComponents
+        guard let tagIdx = parts.firstIndex(of: "tag"),
+              tagIdx + 1 < parts.count else {
+            return nil
+        }
+        let raw = parts[tagIdx + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
+    }
+
+    private func presentUpdateResult(tag: String, releaseURL: URL) {
+        let latest = tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        if isVersion(latest, newerThan: appVersion) {
+            updateReleaseURL = releaseURL
+            alertMessage = "发现新版本 \(tag)（当前 v\(appVersion)），可前往 GitHub Releases 下载最新 .ipa。"
+        } else {
+            alertMessage = "当前已是最新版本 v\(appVersion)（最新 Release：\(tag)）。"
+        }
+    }
+
+    private func isVersion(_ lhs: String, newerThan rhs: String) -> Bool {
+        let a = lhs.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        let b = rhs.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        let count = max(a.count, b.count)
+        for i in 0..<count {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv }
+        }
+        return false
     }
 }
 

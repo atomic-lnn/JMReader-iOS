@@ -75,111 +75,115 @@ struct AlbumDetailView: View {
         }
         .swipeBack { goBack() }
         .overlay(alignment: .top) {
-            // 顶部悬浮毛玻璃导航栏（参考栞间详情页：左圆角返回 + 中间标题 + 右侧操作圆钮 + 边缘模糊）
+            // 顶部悬浮液态玻璃导航栏
             VStack(spacing: 0) {
                 ZStack {
-                    ScrollEdgeFade(edge: .top, height: 74)
+                    ScrollEdgeFade(edge: .top, height: 68)
                         .ignoresSafeArea(edges: .top)
 
-                    HStack {
-                        GlassBackButton(action: goBack)
+                    GlassGroup(spacing: 10) {
+                        HStack {
+                            GlassBackButton(action: goBack)
 
-                        Spacer()
+                            Spacer()
 
-                        Text("作品详情")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundColor(AppTheme.text(scheme))
+                            Text("作品详情")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .liquidGlassPill(scheme, interactive: false)
 
-                        Spacer()
+                            Spacer()
 
-                        if let detail {
-                            let isFav = store.isFavorite(detail.id)
-                            Menu {
-                                Button {
-                                    let on = store.toggleFavorite(
-                                        id: detail.id,
-                                        title: detail.title,
-                                        authors: detail.authors
-                                    )
-                                    showNotice(on ? "已加入书架" : "已移出书架")
-                                } label: {
-                                    Label(isFav ? "移出书架" : "加入书架", systemImage: isFav ? "star.slash" : "star")
-                                }
-
-                                ForEach(detail.authors, id: \.self) { author in
-                                    let authorFav = store.isFavoriteAuthor(author)
+                            if let detail {
+                                let isFav = store.isFavorite(detail.id)
+                                Menu {
                                     Button {
-                                        onTagSearch(SearchRequest(keyword: author, scope: .author))
-                                    } label: {
-                                        Label("搜索同作者：\(author)", systemImage: "person.text.rectangle")
-                                    }
-                                    Button {
-                                        let on = store.toggleFavoriteAuthor(author, sampleAlbumId: detail.id)
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        showNotice(on ? "已收藏作者「\(author)」" : "已取消收藏作者「\(author)」")
-                                    } label: {
-                                        Label(
-                                            authorFav ? "取消收藏作者：\(author)" : "收藏作者：\(author)",
-                                            systemImage: authorFav ? "star.slash" : "star"
+                                        let on = store.toggleFavorite(
+                                            id: detail.id,
+                                            title: detail.title,
+                                            authors: detail.authors
                                         )
-                                    }
-                                }
-
-                                Button {
-                                    store.startDownload(album: detail)
-                                    showNotice("已加入离线下载队列")
-                                } label: {
-                                    Label("下载整本离线", systemImage: "arrow.down.circle")
-                                }
-
-                                if detail.chapters.count > 1 {
-                                    Button {
-                                        selectingChapters.toggle()
-                                        if !selectingChapters { selectedChapterIds.removeAll() }
+                                        showNotice(on ? "已加入书架" : "已移出书架")
                                     } label: {
-                                        Label(selectingChapters ? "完成选章" : "选章下载", systemImage: "checklist")
+                                        Label(isFav ? "移出书架" : "加入书架", systemImage: isFav ? "star.slash" : "star")
                                     }
-                                }
 
-                                Button {
-                                    copyAlbumId(detail.id)
-                                } label: {
-                                    Label("复制车号 JM\(detail.id)", systemImage: "doc.on.doc")
-                                }
+                                    ForEach(detail.authors, id: \.self) { author in
+                                        let authorFav = store.isFavoriteAuthor(author)
+                                        Button {
+                                            onTagSearch(SearchRequest(keyword: author, scope: .author))
+                                        } label: {
+                                            Label("搜索同作者：\(author)", systemImage: "person.text.rectangle")
+                                        }
+                                        Button {
+                                            let on = store.toggleFavoriteAuthor(author, sampleAlbumId: detail.id)
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            showNotice(on ? "已收藏作者「\(author)」" : "已取消收藏作者「\(author)」")
+                                        } label: {
+                                            Label(
+                                                authorFav ? "取消收藏作者：\(author)" : "收藏作者：\(author)",
+                                                systemImage: authorFav ? "star.slash" : "star"
+                                            )
+                                        }
+                                    }
 
-                                if store.isLoggedIn {
-                                    let isCloudFav = store.cloudFavoriteIds.contains(detail.id)
                                     Button {
-                                        Task { await toggleCloudFav(detail.id) }
+                                        store.startDownload(album: detail)
+                                        showNotice("已加入离线下载队列")
                                     } label: {
-                                        Label(
-                                            isCloudFav ? "移出云端收藏" : "同步到云端收藏",
-                                            systemImage: isCloudFav ? "icloud.slash" : "icloud.and.arrow.up"
-                                        )
+                                        Label("下载整本离线", systemImage: "arrow.down.circle")
                                     }
 
-                                    let customFolders = store.cloudFolders.filter { $0.id != "0" }
-                                    if !customFolders.isEmpty {
-                                        Menu("移入云端收藏夹") {
-                                            ForEach(customFolders) { folder in
-                                                Button(folder.name) {
-                                                    Task { await moveToCloudFolder(albumId: detail.id, folder: folder) }
+                                    if detail.chapters.count > 1 {
+                                        Button {
+                                            selectingChapters.toggle()
+                                            if !selectingChapters { selectedChapterIds.removeAll() }
+                                        } label: {
+                                            Label(selectingChapters ? "完成选章" : "选章下载", systemImage: "checklist")
+                                        }
+                                    }
+
+                                    Button {
+                                        copyAlbumId(detail.id)
+                                    } label: {
+                                        Label("复制车号 JM\(detail.id)", systemImage: "doc.on.doc")
+                                    }
+
+                                    if store.isLoggedIn {
+                                        let isCloudFav = store.cloudFavoriteIds.contains(detail.id)
+                                        Button {
+                                            Task { await toggleCloudFav(detail.id) }
+                                        } label: {
+                                            Label(
+                                                isCloudFav ? "移出云端收藏" : "同步到云端收藏",
+                                                systemImage: isCloudFav ? "icloud.slash" : "icloud.and.arrow.up"
+                                            )
+                                        }
+
+                                        let customFolders = store.cloudFolders.filter { $0.id != "0" }
+                                        if !customFolders.isEmpty {
+                                            Menu("移入云端收藏夹") {
+                                                ForEach(customFolders) { folder in
+                                                    Button(folder.name) {
+                                                        Task { await moveToCloudFolder(albumId: detail.id, folder: folder) }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(AppTheme.text(scheme))
+                                        .frame(width: 44, height: 44)
+                                        .liquidGlassCircle(scheme)
+                                        .contentShape(Circle())
                                 }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundColor(AppTheme.text(scheme))
-                                    .frame(width: 40, height: 40)
-                                    .liquidGlassCircle(scheme)
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
+                            } else {
+                                Color.clear.frame(width: 44, height: 44)
                             }
-                        } else {
-                            Color.clear.frame(width: 44, height: 44)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -253,27 +257,45 @@ struct AlbumDetailView: View {
                                         .lineLimit(2)
                                 }
 
-                                HStack(spacing: 6) {
-                                    Button {
-                                        copyAlbumId(detail.id)
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Text("JM\(detail.id)")
-                                                .font(.caption.monospacedDigit().weight(.medium))
-                                            Image(systemName: "doc.on.doc")
-                                                .font(.system(size: 10.5))
-                                        }
-                                        .foregroundColor(AppTheme.text(scheme))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .glassPill(scheme)
+                                let codePill = Button {
+                                    copyAlbumId(detail.id)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text("JM\(detail.id)")
+                                            .font(.caption.monospacedDigit().weight(.medium))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                        Image(systemName: "doc.on.doc")
+                                            .font(.system(size: 10.5))
                                     }
-                                    .buttonStyle(GlassPressStyle())
+                                    .foregroundColor(AppTheme.text(scheme))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                }
+                                .liquidGlassButtonStyle()
+                                .glassPill(scheme)
+                                .contentShape(.interaction, Capsule())
+                                .fixedSize(horizontal: true, vertical: false)
 
-                                    Text("· \(detail.chapters.count) 话" +
-                                         (detail.pageCount > 0 ? " · \(detail.pageCount) 页" : ""))
-                                        .font(.caption)
-                                        .foregroundColor(AppTheme.textDim(scheme))
+                                let statsLabel = "\(detail.chapters.count) 话" +
+                                    (detail.pageCount > 0 ? " · \(detail.pageCount) 页" : "")
+
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 6) {
+                                        codePill
+                                        Text("· \(statsLabel)")
+                                            .font(.caption)
+                                            .foregroundColor(AppTheme.textDim(scheme))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        codePill
+                                        Text(statsLabel)
+                                            .font(.caption)
+                                            .foregroundColor(AppTheme.textDim(scheme))
+                                            .lineLimit(1)
+                                    }
                                 }
 
                                 Spacer(minLength: 4)
@@ -590,59 +612,55 @@ struct AlbumDetailView: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 108)
                 }
+                .liquidScrollEdge()
 
-                // 栞间标志性底部悬浮毛玻璃「继续阅读」胶囊条
-                ZStack(alignment: .bottom) {
-                    ScrollEdgeFade(edge: .bottom, height: 96)
-                        .ignoresSafeArea(edges: .bottom)
-
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2.5) {
-                            if let progress {
-                                let chTitle = detail.chapters.first { $0.index == progress.chapterIndex }?.title ?? "第 \(progress.chapterIndex) 话"
-                                Text(chTitle)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(AppTheme.text(scheme))
-                                    .lineLimit(1)
-                                Text("上次读到 \(progress.page) / \(max(1, progress.count)) 页")
-                                    .font(.caption)
-                                    .foregroundColor(AppTheme.textDim(scheme))
-                            } else {
-                                Text(detail.chapters.first?.title ?? "第 1 话")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundColor(AppTheme.text(scheme))
-                                    .lineLimit(1)
-                                Text("共 \(detail.chapters.count) 话 · 点击开始阅读")
-                                    .font(.caption)
-                                    .foregroundColor(AppTheme.textDim(scheme))
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        Button {
-                            if let progress {
-                                let idx = detail.chapters.firstIndex(where: { $0.id == progress.chapterId })
-                                    ?? max(0, min(progress.chapterIndex - 1, detail.chapters.count - 1))
-                                readerLaunch = .online(detail, chapterIndex: idx, page: max(1, progress.page))
-                            } else {
-                                readerLaunch = .online(detail, chapterIndex: 0, page: 1)
-                            }
-                        } label: {
-                            Text(progress != nil ? "继续阅读" : "开始阅读")
+                // 底部悬浮液态玻璃「继续阅读」胶囊条
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        if let progress {
+                            let chTitle = detail.chapters.first { $0.index == progress.chapterIndex }?.title ?? "第 \(progress.chapterIndex) 话"
+                            Text(chTitle)
                                 .font(.subheadline.weight(.medium))
-                                .foregroundColor(AppTheme.accentForeground(scheme))
-                                .padding(.horizontal, 22)
-                                .padding(.vertical, 12)
-                                .glassChoice(scheme, selected: true)
+                                .foregroundColor(AppTheme.text(scheme))
+                                .lineLimit(1)
+                            Text("上次读到 \(progress.page) / \(max(1, progress.count)) 页")
+                                .font(.caption)
+                                .foregroundColor(AppTheme.textDim(scheme))
+                        } else {
+                            Text(detail.chapters.first?.title ?? "第 1 话")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundColor(AppTheme.text(scheme))
+                                .lineLimit(1)
+                            Text("共 \(detail.chapters.count) 话 · 点击开始阅读")
+                                .font(.caption)
+                                .foregroundColor(AppTheme.textDim(scheme))
                         }
-                        .buttonStyle(GlassPressStyle())
                     }
-                    .padding(.leading, 18)
-                    .padding(.trailing, 8)
-                    .padding(.vertical, 8)
-                    .liquidGlassPill(scheme)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                    Spacer(minLength: 8)
+                    Button {
+                        if let progress {
+                            let idx = detail.chapters.firstIndex(where: { $0.id == progress.chapterId })
+                                ?? max(0, min(progress.chapterIndex - 1, detail.chapters.count - 1))
+                            readerLaunch = .online(detail, chapterIndex: idx, page: max(1, progress.page))
+                        } else {
+                            readerLaunch = .online(detail, chapterIndex: 0, page: 1)
+                        }
+                    } label: {
+                        Text(progress != nil ? "继续阅读" : "开始阅读")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(AppTheme.accentForeground(scheme))
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 12)
+                            .background(Capsule().fill(AppTheme.accent(scheme)))
+                    }
+                    .buttonStyle(GlassPressStyle())
                 }
+                .padding(.leading, 18)
+                .padding(.trailing, 8)
+                .padding(.vertical, 8)
+                .liquidGlassPill(scheme, interactive: false)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
             }
         }
     }
@@ -668,6 +686,7 @@ struct AlbumDetailView: View {
 
     private func copyAlbumId(_ id: String) {
         UIPasteboard.general.string = id
+        ClipboardPromptHistory.markHandled(code: id, changeCount: UIPasteboard.general.changeCount)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         showNotice("已复制车号 \(id)")
     }

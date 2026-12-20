@@ -42,6 +42,7 @@ struct HomeView: View {
     @State private var showingDirectJump = false
     @State private var directCodeInput = ""
     @State private var directJumpError: String?
+    @Namespace private var tabNamespace
 
     private var columns: [GridItem] {
         if horizontalSizeClass == .regular {
@@ -58,93 +59,34 @@ struct HomeView: View {
             ZStack {
                 AppTheme.ambientBackground(scheme)
 
-                VStack(spacing: 0) {
-                    // 栞间风格顶部大标题 + 右上角毛玻璃「车号直达」胶囊
-                    HStack(alignment: .center) {
-                        Text("发现")
-                            .font(.system(size: 32, weight: .medium))
-                            .foregroundColor(AppTheme.text(scheme))
-                        Spacer()
-                        Button {
-                            directCodeInput = ""
-                            showingDirectJump = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "number")
-                                    .font(.system(size: 12, weight: .medium))
-                                Text("车号直达")
-                                    .font(.system(size: 13, weight: .medium))
-                            }
-                            .foregroundColor(AppTheme.text(scheme))
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 8)
-                            .liquidGlassPill(scheme)
-                        }
-                        .buttonStyle(GlassPressStyle())
-                        .accessibilityIdentifier("home.directJump")
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 10)
-
-                    // 一级三段：推荐 / 最新 / 热门榜
-                    HStack(spacing: 4) {
-                        ForEach(DiscoverSectionTab.allCases) { tab in
-                            let active = (activeTab == tab)
-                            Button {
-                                if activeTab != tab {
-                                    visitedTabs.insert(tab)
-                                    withAnimation(.easeInOut(duration: 0.18)) {
-                                        activeTab = tab
-                                    }
-                                    ensureTabLoaded(tab)
-                                }
-                            } label: {
-                                Text(tab.title)
-                                    .font(.system(size: 13, weight: active ? .medium : .regular))
-                                    .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 8)
-                                    .background {
-                                        if active {
-                                            Color.clear.glassPill(scheme)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(GlassPressStyle())
-                        }
-                    }
-                    .padding(3.5)
-                    .glassCard(scheme, cornerRadius: 16)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 10)
-
-                    ZStack {
-                        if visitedTabs.contains(.promote) {
-                            promoteContent
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(activeTab == .promote ? 1 : 0)
-                                .allowsHitTesting(activeTab == .promote)
-                                .zIndex(activeTab == .promote ? 1 : 0)
-                        }
-                        if visitedTabs.contains(.latest) {
-                            latestContent
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(activeTab == .latest ? 1 : 0)
-                                .allowsHitTesting(activeTab == .latest)
-                                .zIndex(activeTab == .latest ? 1 : 0)
-                        }
-                        if visitedTabs.contains(.ranking) {
-                            VStack(spacing: 0) {
-                                rankingContent
-                            }
+                ZStack {
+                    if visitedTabs.contains(.promote) {
+                        promoteContent
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .opacity(activeTab == .ranking ? 1 : 0)
-                            .allowsHitTesting(activeTab == .ranking)
-                            .zIndex(activeTab == .ranking ? 1 : 0)
-                        }
+                            .opacity(activeTab == .promote ? 1 : 0)
+                            .allowsHitTesting(activeTab == .promote)
+                            .zIndex(activeTab == .promote ? 1 : 0)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if visitedTabs.contains(.latest) {
+                        latestContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .opacity(activeTab == .latest ? 1 : 0)
+                            .allowsHitTesting(activeTab == .latest)
+                            .zIndex(activeTab == .latest ? 1 : 0)
+                    }
+                    if visitedTabs.contains(.ranking) {
+                        VStack(spacing: 0) {
+                            rankingContent
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(activeTab == .ranking ? 1 : 0)
+                        .allowsHitTesting(activeTab == .ranking)
+                        .zIndex(activeTab == .ranking ? 1 : 0)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    floatingHeader
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -195,6 +137,83 @@ struct HomeView: View {
             .task {
                 ensureTabLoaded(activeTab)
             }
+        }
+    }
+
+    // MARK: - 顶部悬浮 Liquid Glass 标题栏与三段切换
+
+    private var floatingHeader: some View {
+        VStack(spacing: 10) {
+            HStack(alignment: .center) {
+                Text("发现")
+                    .font(.system(size: 32, weight: .semibold))
+                    .foregroundColor(AppTheme.text(scheme))
+                Spacer()
+                Button {
+                    directCodeInput = ""
+                    showingDirectJump = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "number")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("车号直达")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .foregroundColor(AppTheme.text(scheme))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .contentShape(Capsule())
+                }
+                .liquidGlassButtonStyle()
+                .liquidGlassPill(scheme)
+                .accessibilityIdentifier("home.directJump")
+            }
+
+            HStack(spacing: 3) {
+                ForEach(DiscoverSectionTab.allCases) { tab in
+                    let active = (activeTab == tab)
+                    Button {
+                        if activeTab != tab {
+                            visitedTabs.insert(tab)
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                activeTab = tab
+                            }
+                            ensureTabLoaded(tab)
+                        }
+                    } label: {
+                        Text(tab.title)
+                            .font(.system(size: 13, weight: active ? .semibold : .regular))
+                            .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background {
+                                if active {
+                                    Capsule()
+                                        .fill(scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.085))
+                                        .overlay {
+                                            Capsule()
+                                                .strokeBorder(
+                                                    Color.white.opacity(scheme == .dark ? 0.14 : 0.50),
+                                                    lineWidth: 0.5
+                                                )
+                                        }
+                                        .matchedGeometryEffect(id: "home.activeTab", in: tabNamespace)
+                                }
+                            }
+                            .contentShape(Capsule())
+                    }
+                    .liquidGlassButtonStyle()
+                }
+            }
+            .padding(4)
+            .liquidGlassPill(scheme, interactive: true)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(alignment: .top) {
+            ScrollEdgeFade(edge: .top, height: 112)
+                .ignoresSafeArea(edges: .top)
         }
     }
 
@@ -254,6 +273,7 @@ struct HomeView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 96)
             }
+            .liquidScrollEdge()
             .refreshable {
                 await loadPromote(forceRefresh: true)
             }
@@ -314,6 +334,7 @@ struct HomeView: View {
                     .padding(.bottom, 96)
                 }
             }
+            .liquidScrollEdge()
             .refreshable {
                 await loadLatest(reset: true)
             }
@@ -410,6 +431,7 @@ struct HomeView: View {
                     .padding(.bottom, 96)
                 }
             }
+            .liquidScrollEdge()
             .refreshable {
                 await load(reset: true, forceRefresh: true)
             }
@@ -636,30 +658,36 @@ private struct PromoteSectionDetailView: View {
                 }
                 Color.clear.frame(height: 32)
             }
+            .liquidScrollEdge()
             .refreshable {
                 await load(reset: true)
             }
         }
         .swipeBack { goBack() }
         .overlay(alignment: .top) {
-            // 顶部悬浮毛玻璃导航栏
+            // 顶部悬浮液态玻璃导航栏
             ZStack {
-                ScrollEdgeFade(edge: .top, height: 74)
+                ScrollEdgeFade(edge: .top, height: 68)
                     .ignoresSafeArea(edges: .top)
 
-                HStack {
-                    GlassBackButton(action: goBack)
+                GlassGroup(spacing: 10) {
+                    HStack {
+                        GlassBackButton(action: goBack)
 
-                    Spacer()
+                        Spacer()
 
-                    Text(section.title)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundColor(AppTheme.text(scheme))
-                        .lineLimit(1)
+                        Text(section.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(AppTheme.text(scheme))
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .liquidGlassPill(scheme, interactive: false)
 
-                    Spacer()
+                        Spacer()
 
-                    Color.clear.frame(width: 44, height: 44)
+                        Color.clear.frame(width: 44, height: 44)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 6)

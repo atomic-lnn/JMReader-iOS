@@ -6,6 +6,26 @@ private struct IdentifiableAlbumID: Identifiable {
     let id: String
 }
 
+enum ClipboardPromptHistory {
+    private static let changeCountKey = "jmreader.clipboard.lastChangeCount"
+    private static let handledCodeKey = "jmreader.clipboard.lastHandledCode"
+
+    static var lastChangeCount: Int {
+        get { UserDefaults.standard.object(forKey: changeCountKey) as? Int ?? -1 }
+        set { UserDefaults.standard.set(newValue, forKey: changeCountKey) }
+    }
+
+    static var lastHandledCode: String? {
+        get { UserDefaults.standard.string(forKey: handledCodeKey) }
+        set { UserDefaults.standard.set(newValue, forKey: handledCodeKey) }
+    }
+
+    static func markHandled(code: String, changeCount: Int) {
+        lastChangeCount = changeCount
+        lastHandledCode = code
+    }
+}
+
 @main
 struct JMReaderApp: App {
     @StateObject private var store = LocalStore()
@@ -15,7 +35,6 @@ struct JMReaderApp: App {
     @State private var isPrivacyCovered = false
     @State private var isAuthenticating = false
     @State private var clipboardPromptCode: String?
-    @State private var lastPasteboardChangeCount = -1
 
     var body: some Scene {
         WindowGroup {
@@ -44,7 +63,7 @@ struct JMReaderApp: App {
                                 .tint(.primary)
                             }
                             .padding(28)
-                            .glassCard(preferredScheme ?? .light, cornerRadius: 28)
+                            .liquidGlassPanel(preferredScheme ?? .light, cornerRadius: 28)
                         }
                     }
                     .transition(.opacity)
@@ -108,8 +127,8 @@ struct JMReaderApp: App {
         guard store.settings.clipboardCodeDetect else { return }
         let pb = UIPasteboard.general
         let changeCount = pb.changeCount
-        guard changeCount != lastPasteboardChangeCount else { return }
-        lastPasteboardChangeCount = changeCount
+        guard changeCount != ClipboardPromptHistory.lastChangeCount else { return }
+        ClipboardPromptHistory.lastChangeCount = changeCount
 
         pb.detectPatterns(for: [.number]) { result in
             guard case .success(let patterns) = result, patterns.contains(.number) else { return }
@@ -123,6 +142,8 @@ struct JMReaderApp: App {
                     return
                 }
                 let code = String(trimmed[range])
+                guard code != ClipboardPromptHistory.lastHandledCode else { return }
+                ClipboardPromptHistory.markHandled(code: code, changeCount: UIPasteboard.general.changeCount)
                 withAnimation(.easeInOut(duration: 0.2)) {
                     clipboardPromptCode = code
                 }
@@ -159,6 +180,7 @@ struct MainTabView: View {
     @State private var hideHomeDock = false
     @State private var hideSearchDock = false
     @State private var quickJumpAlbum: IdentifiableAlbumID?
+    @Namespace private var dockNamespace
     #if DEBUG && targetEnvironment(simulator)
     @State private var showReaderFixture = ProcessInfo.processInfo.arguments.contains("-testReaderToolbar")
     @State private var showBackFixture = ProcessInfo.processInfo.arguments.contains("-testBackButton")
@@ -213,81 +235,105 @@ struct MainTabView: View {
 
             if let code = clipboardCode {
                 VStack {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         Image(systemName: "doc.on.clipboard")
                             .font(.subheadline.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
                         Text("检测到车号 JM\(code)")
                             .font(.caption.weight(.medium))
                             .foregroundColor(AppTheme.text(scheme))
-                        Spacer()
-                        Button("直达") {
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Button {
                             clipboardCode = nil
                             quickJumpAlbum = IdentifiableAlbumID(id: code)
+                        } label: {
+                            Text("直达")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(AppTheme.accentForeground(scheme))
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(AppTheme.accent(scheme)))
+                                .contentShape(Capsule())
                         }
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(AppTheme.accentForeground(scheme))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .glassChoice(scheme, selected: true)
+                        .buttonStyle(.plain)
 
                         Button {
-                            withAnimation { clipboardCode = nil }
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                clipboardCode = nil
+                            }
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.caption.weight(.medium))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(AppTheme.textDim(scheme))
+                                .frame(width: 36, height: 36)
+                                .contentShape(Circle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("关闭")
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .liquidGlassPill(scheme)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 6)
+                    .padding(.vertical, 5)
+                    .liquidGlassPill(scheme, interactive: false)
+                    .contentShape(Capsule())
+                    .gesture(
+                        DragGesture(minimumDistance: 16)
+                            .onEnded { value in
+                                if value.translation.height < -24 {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        clipboardCode = nil
+                                    }
+                                }
+                            }
+                    )
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     Spacer()
                 }
+                .zIndex(100)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
             if !hideFloatingDock {
-                HStack(spacing: 12) {
-                    HStack(spacing: 2) {
-                        dockTabButton(tab: .library, title: "书架", icon: "book.closed", activeIcon: "book.fill")
-                        dockTabButton(tab: .home, title: "发现", icon: "safari", activeIcon: "safari.fill")
-                        dockTabButton(tab: .settings, title: "我的", icon: "person", activeIcon: "person.fill")
-                    }
-                    .padding(5)
-                    .liquidGlassPill(scheme)
-
-                    Button {
-                        visitedTabs.insert(.search)
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            selectedTab = .search
+                GlassGroup(spacing: 12) {
+                    HStack(spacing: 12) {
+                        HStack(spacing: 2) {
+                            dockTabButton(tab: .library, title: "书架", icon: "book.closed", activeIcon: "book.fill")
+                            dockTabButton(tab: .home, title: "发现", icon: "safari", activeIcon: "safari.fill")
+                            dockTabButton(tab: .settings, title: "我的", icon: "person", activeIcon: "person.fill")
                         }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundColor(
-                                selectedTab == .search
-                                    ? AppTheme.accentForeground(scheme)
-                                    : AppTheme.text(scheme)
-                            )
-                            .frame(width: 58, height: 58)
-                            .glassChoice(scheme, selected: selectedTab == .search)
-                            .contentShape(Circle())
+                        .padding(5)
+                        .liquidGlassPill(scheme, interactive: true)
+                        .glassMorphID("dock.tabs", in: dockNamespace)
+
+                        Button {
+                            visitedTabs.insert(.search)
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                selectedTab = .search
+                            }
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundColor(
+                                    selectedTab == .search
+                                        ? AppTheme.accentForeground(scheme)
+                                        : AppTheme.text(scheme)
+                                )
+                                .frame(width: 58, height: 58)
+                                .contentShape(Circle())
+                        }
+                        .liquidGlassButtonStyle()
+                        .liquidGlassCircle(scheme, interactive: true, selected: selectedTab == .search)
+                        .glassMorphID("dock.search", in: dockNamespace)
+                        .accessibilityLabel("搜索")
+                        .accessibilityIdentifier("dock.search")
+                        .accessibilityAddTraits(selectedTab == .search ? .isSelected : [])
                     }
-                    .buttonStyle(GlassPressStyle())
-                    .accessibilityLabel("搜索")
-                    .accessibilityIdentifier("dock.search")
-                    .accessibilityAddTraits(selectedTab == .search ? .isSelected : [])
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
-                .background(alignment: .bottom) {
-                    ScrollEdgeFade(edge: .bottom, height: 92)
-                        .ignoresSafeArea(edges: .bottom)
-                }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -314,15 +360,15 @@ struct MainTabView: View {
         let active = (selectedTab == tab)
         return Button {
             visitedTabs.insert(tab)
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                 selectedTab = tab
             }
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: active ? activeIcon : icon)
-                    .font(.system(size: 18, weight: active ? .medium : .regular))
+                    .font(.system(size: 18, weight: active ? .semibold : .regular))
                 Text(title)
-                    .font(.system(size: 10.5, weight: active ? .medium : .regular))
+                    .font(.system(size: 10.5, weight: active ? .semibold : .regular))
             }
             .foregroundColor(active ? AppTheme.text(scheme) : AppTheme.textDim(scheme))
             .frame(maxWidth: .infinity)
@@ -330,12 +376,20 @@ struct MainTabView: View {
             .background {
                 if active {
                     Capsule()
-                        .fill(scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.075))
+                        .fill(scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.085))
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(
+                                    Color.white.opacity(scheme == .dark ? 0.14 : 0.50),
+                                    lineWidth: 0.5
+                                )
+                        }
+                        .matchedGeometryEffect(id: "dock.activeTab", in: dockNamespace)
                 }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(GlassPressStyle())
+        .liquidGlassButtonStyle()
         .accessibilityLabel(Text(title))
         .accessibilityAddTraits(active ? .isSelected : [])
     }
